@@ -88,3 +88,35 @@ def test_preview_route(client, make_entry):
     assert client.get("/site/preview/assets/site.css").status_code == 200
     assert client.get("/site/preview/../map.db").status_code == 404
     assert client.get("/site/preview/%2e%2e/map.db").status_code == 404
+
+
+def test_visitor_graph_is_sanitized(client, make_entry):
+    """访客星图的数据：只有公开经历；没有本地链接、待完善、升级提示；卫星不带没公开文件的名字。"""
+    import json
+    client.post("/site/profile", data={"name": "张小明"})
+    pub = make_entry(kind="project", title="公开项目", start="2024-01", description="描述",
+                     highlights="服务 2000+ 用户\n日活 300", skills="Python、FastAPI、SQL",
+                     files=[("files", ("公开截图.png", png(b"1"), "image/png")),
+                            ("files", ("内部设计稿.png", png(b"2"), "image/png"))])
+    hidden = make_entry(kind="project", title="没公开的项目")
+    client.post(f"/entries/{pub}/visibility", data={"value": VIS_PUBLIC})
+    client.post(f"/files/{att_id('公开截图.png')}/visibility", data={"value": VIS_PUBLIC})
+    client.post(f"/entries/{pub}/links", data={"relation": "related", "target_id": str(hidden)})
+
+    files = build_files()
+    graph = json.loads(files["data/graph.json"])
+    raw = files["data/graph.json"].decode()
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    assert nodes["me"]["label"] == "张小明"
+    assert f"entry:{hidden}" not in nodes and "没公开的项目" not in raw
+    assert not any(l["type"] == "relation" for l in graph["links"])  # 关联的另一头没公开
+    node = nodes[f"entry:{pub}"]
+    assert "url" not in node and "visibility" not in node
+    assert node["issues"] == [] and node["nextSteps"] == [] and node["files"] == 1
+    assert "内部设计稿" not in raw
+    assert all("url" not in n for n in graph["nodes"]) and "/entries/" not in raw
+    assert all(n.get("nextSteps", []) == [] for n in graph["nodes"])
+    # 星图页面和它要用的文件都在
+    for path in ("starmap.html", "assets/graph.js", "assets/graph-lib.js", "assets/graph.css"):
+        assert path in files
+    assert "starmap.html?embed=1" in files["index.html"].decode()

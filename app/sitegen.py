@@ -4,8 +4,13 @@
 只会用到：个人资料、visibility 为公开的经历、公开经历下公开的证明文件，以及这些经历的技能。
 私密的、不公开的东西一概不碰；证明文件在网站里改名成 files/f<编号>.<扩展名>，不带原来的存放路径。
 
+星图访客模式：starmap.html（只读星图，首页用 iframe 嵌进去）+ data/graph.json（只含公开经历）。
+graph.json 由星图接口的 build_graph() 生成后再“消毒”：去掉本地链接、待完善、升级提示，
+卫星里的文件名换成只算公开文件（原来的卫星会带上所有证明文件的原始文件名）。
+
 生成出来的网站不要手改：每次生成都会整个覆盖（.git 文件夹保留，发布时要用）。
 """
+import json
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -16,11 +21,18 @@ from sqlmodel import Session, select
 
 from app import vault
 from app.config import PROFILE_DIR, SITE_DIR, STATIC_DIR, TEMPLATES_DIR
-from app.models import (ENTRY_KINDS, SKILL_CATEGORIES, VIS_PUBLIC, Attachment, Entry, Profile, kind_of,
-                        skill_category)
+from app.levels import MAX_SATELLITES
+from app.models import (ENTRY_KINDS, SKILL_CATEGORIES, VIS_PUBLIC, Entry, EntryLink, KindEvolution, Profile,
+                        kind_of, skill_category)
 
 SITE_TEMPLATES = TEMPLATES_DIR / "site"
 SITE_STATIC = STATIC_DIR / "site"
+# 星图访客模式要用到的应用静态文件：网站里的路径 → 应用里的文件
+GRAPH_ASSETS = {
+    "assets/graph-lib.js": STATIC_DIR / "vendor" / "graph-lib.js",
+    "assets/graph.js": STATIC_DIR / "graph.js",
+    "assets/graph.css": STATIC_DIR / "graph.css",
+}
 KEEP = {".git"}  # 重新生成时保留的东西
 
 
@@ -50,6 +62,7 @@ class SiteData:
     featured: list[SiteEntry]                # 其中的代表作
     sections: list[tuple]                    # [(Kind, [SiteEntry])]，按 ENTRY_KINDS 的顺序
     skills: list[tuple]                      # [(类别, [(技能名, 用到几次)])]
+    graph: dict                              # 访客模式星图的数据（已消毒）
     built_at: datetime
 
 
@@ -94,7 +107,39 @@ def collect(session: Session) -> SiteData:
             skills.append((skill_category(cat), names))
 
     return SiteData(profile=profile, entries=items, featured=[it for it in items if it.entry.featured],
-                    sections=sections, skills=skills, built_at=datetime.now())
+                    sections=sections, skills=skills, graph=graph_data(session, profile, items),
+                    built_at=datetime.now())
+
+
+def graph_data(session: Session, profile: Profile, items: list[SiteEntry]) -> dict:
+    """访客模式星图的数据：只有公开经历，去掉一切只该自己看的东西。"""
+    from app.routes.graph import build_graph  # 放在这里导入，避免和路由模块循环导入
+
+    entries = [it.entry for it in items]
+    ids = {e.id for e in entries}
+    links = [l for l in session.exec(select(EntryLink)).all() if l.from_id in ids and l.to_id in ids]
+    # 进化路线只读已有的记录，生成网站不掷骰子、不改数据库
+    paths = {row.kind: row.path for row in session.exec(select(KindEvolution)).all()}
+    data = build_graph(entries, links, paths)
+
+    by_id = {f"entry:{it.entry.id}": it for it in items}
+    for node in data["nodes"]:
+        node.pop("url", None)
+        node.pop("visibility", None)
+        if "nextSteps" in node:
+            node["nextSteps"] = []
+        if node["type"] == "me":
+            node["label"] = profile.name or "我"
+        it = by_id.get(node["id"])
+        if it is not None:
+            node["issues"] = []
+            node["files"] = len(it.files)
+            # 卫星（Lv3 起才有）：换成公开的文件 + 成果要点，不带其他文件的原始文件名
+            if node["satellites"]:
+                sats = [{"type": "file", "label": f.name} for f in it.files]
+                sats += [{"type": "highlight", "label": h} for h in it.entry.highlight_lines()]
+                node["satellites"] = sats[:MAX_SATELLITES]
+    return data
 
 
 def _env() -> Environment:
@@ -112,10 +157,19 @@ def render(data: SiteData) -> dict[str, bytes]:
         avatar = "assets/avatar" + Path(profile.avatar).suffix.lower()
         out[avatar] = (PROFILE_DIR / profile.avatar).read_bytes()
 
-    html = _env().get_template("index.html").render(
+    env = _env()
+    html = env.get_template("index.html").render(
         site=data, profile=profile, avatar=avatar, links=profile.link_items(),
+        has_map=any(n["type"] == "entry" for n in data.graph["nodes"]),
     )
     out["index.html"] = html.encode("utf-8")
+    from app.routes.graph import ORG_COLOR
+    out["starmap.html"] = env.get_template("starmap.html").render(
+        profile=profile, kinds=ENTRY_KINDS, skill_categories=SKILL_CATEGORIES, org_color=ORG_COLOR,
+    ).encode("utf-8")
+    out["data/graph.json"] = json.dumps(data.graph, ensure_ascii=False).encode("utf-8")
+    for rel, src in GRAPH_ASSETS.items():
+        out[rel] = src.read_bytes()
     for path in sorted(SITE_STATIC.rglob("*")):
         if path.is_file():
             out["assets/" + path.relative_to(SITE_STATIC).as_posix()] = path.read_bytes()

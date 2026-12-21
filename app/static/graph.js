@@ -4,6 +4,11 @@
 const el = document.getElementById("graph");
 const panel = document.getElementById("panel");
 
+// 访客模式：个人网站里的只读星图（页面在 app/templates/site/starmap.html，数据由 app/sitegen.py 生成）。
+// window.IMAP_VISITOR = { data: 数据地址, embed: 是否嵌在首页里 }。访客模式下没有编辑、公开开关、升级庆祝；
+// 嵌在首页时关掉滚轮缩放，免得往下翻页面时变成缩放星图
+const VISITOR = window.IMAP_VISITOR ?? null;
+
 const state = {
   hoverNode: null,
   selected: null,
@@ -1066,7 +1071,7 @@ function relationsOf(node) {
 function growthBlock(node) {
   const next = node.nextSteps.length
     ? `<div class="tip-next">升级：${node.nextSteps.map(esc).join("；")}</div>`
-    : `<div class="tip-next max">已达最高等级 ✦</div>`;
+    : VISITOR ? "" : `<div class="tip-next max">已达最高等级 ✦</div>`;  // 访客数据没有升级提示，分不出是不是满级
   const path = node.pathName ? `<div class="tip-path">${node.pathIcon} ${esc(node.pathName)}</div>` : "";
   return `<div class="tip-growth">
       <span class="lv">Lv.${node.growth}</span><span class="lv-name">${esc(node.growthName)}</span>
@@ -1443,8 +1448,8 @@ function openPanel(node) {
       ${rels.length ? `<h3>关联经历</h3>${relatedList(rels.map((r) => r.node), rels.map((r) => r.label))}` : ""}
       <h3>证明文件</h3><p>${node.files ? `${node.files} 个` : "暂无"}</p>
       ${node.issues.length ? `<h3>待完善</h3><div class="tip-foot">${node.issues.map((i) => `<span class="tip-issue">${esc(i)}</span>`).join("")}</div>` : ""}
-      ${visibilitySwitch(node)}
-      <div class="panel-actions"><a class="primary" href="${node.url}">打开详情</a><a href="${node.url}/edit">编辑</a></div>`;
+      ${VISITOR ? "" : visibilitySwitch(node)}
+      ${node.url ? `<div class="panel-actions"><a class="primary" href="${node.url}">打开详情</a><a href="${node.url}/edit">编辑</a></div>` : ""}`;
   } else {
     const entries = node.neighbors.filter((n) => n.type === "entry");
     const sub = node.type === "me" || node.type === "kind" ? `${node.count} 条经历`
@@ -1767,6 +1772,7 @@ function maxLevel(type) {
 
 // 离升级最近：大类看还差几点成长值；经历看等级最高、还缺的东西最少
 function closestToUpgrade() {
+  if (VISITOR) return [];  // 访客数据里没有升级提示（nextSteps 被清空了）
   const kind = graphData.nodes
     .filter((n) => n.type === "kind" && isVisible(n) && n.need > 0)
     .sort((a, b) => a.need - b.need)[0];
@@ -2086,7 +2092,7 @@ controls.addEventListener("end", scheduleRotate);
 let graphData = { nodes: [], links: [] };
 const nodeById = new Map();
 
-fetch("/api/graph").then((r) => r.json()).then((data) => {
+fetch(VISITOR ? VISITOR.data : "/api/graph").then((r) => r.json()).then((data) => {
   data.nodes.forEach((n) => {
     n.neighbors = [];
     n.links = [];
@@ -2150,7 +2156,8 @@ fetch("/api/graph").then((r) => r.json()).then((data) => {
     if (!state.userMoved && !state.selected && !state.celebrating) fitView();
   });
 
-  // 入场动画结束后，播放升级庆祝
+  // 入场动画结束后，播放升级庆祝（访客看的是别人的星图，不庆祝）
+  if (VISITOR) return;
   const celebrations = findCelebrations(data.nodes);
   if (celebrations.ups.length || celebrations.newlyLit.length || celebrations.newPaths.length) {
     setTimeout(() => celebrate(celebrations), INTRO_STEP * 4 + 900);
@@ -2206,10 +2213,12 @@ document.getElementById("achv-toggle").addEventListener("click", () => {
   savePrefs();
 });
 
-if (prefs.lowFx) {
+// 访客第一次打开时，手机等触屏设备默认低特效（访客自己改过就按他的来）
+if (prefs.lowFx ?? (VISITOR && matchMedia("(pointer: coarse)").matches)) {
   document.getElementById("lowfx").checked = true;
   setLowFx(true);
 }
+if (VISITOR?.embed) Graph.controls().enableZoom = false;
 
 const linkModeSelect = document.getElementById("linkmode");
 if (LINK_MODES.includes(prefs.linkMode)) state.linkMode = prefs.linkMode;
