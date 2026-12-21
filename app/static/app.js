@@ -1,4 +1,4 @@
-// 页面上的少量交互：拖拽上传、技能快捷添加、删除确认、"至今"开关。
+// 页面上的少量交互：拖拽上传、技能快捷添加、删除确认、"至今"开关、拖到「🔒 私密」。
 
 // 拖拽上传：.dropzone 内含一个 file input。
 // 多次拖入或多次点选的文件会累加（方便从不同文件夹分批选），每个文件都可以单独移除。
@@ -77,10 +77,11 @@ document.querySelectorAll("[data-skill]").forEach((btn) => {
   });
 });
 
-// 危险操作前确认
-document.querySelectorAll("form[data-confirm]").forEach((form) => {
+// 危险操作前确认：表单上的 data-confirm，或者点的那个按钮上的 data-confirm（同一个表单里不同按钮问法不同）
+document.querySelectorAll("form").forEach((form) => {
   form.addEventListener("submit", (e) => {
-    if (!confirm(form.dataset.confirm)) e.preventDefault();
+    const msg = e.submitter?.dataset.confirm || form.dataset.confirm;
+    if (msg && !confirm(msg)) e.preventDefault();
   });
 });
 
@@ -99,3 +100,42 @@ document.querySelectorAll("form[data-dynamic-action]").forEach((form) => {
     form.action = select.value;
   });
 });
+
+// 把文件卡片或经历卡片拖到导航栏的「🔒 私密」上，就设为私密（放进私密不需要确认，移出才需要）
+const PRIVATE_DRAG = "application/x-imap-private";
+const privateDrop = document.querySelector("[data-private-drop]");
+if (privateDrop) {
+  document.addEventListener("dragstart", (e) => {
+    const tile = e.target.closest?.("[data-att-id], [data-entry-id]");
+    if (!tile) return;
+    const url = tile.dataset.attId ? `/files/${tile.dataset.attId}/visibility` : `/entries/${tile.dataset.entryId}/visibility`;
+    e.dataTransfer.setData(PRIVATE_DRAG, url);
+    document.body.classList.add("dragging-item");
+  });
+  document.addEventListener("dragend", () => document.body.classList.remove("dragging-item"));
+
+  const accepts = (e) => e.dataTransfer.types.includes(PRIVATE_DRAG);
+  ["dragenter", "dragover"].forEach((ev) => privateDrop.addEventListener(ev, (e) => {
+    if (!accepts(e)) return;
+    e.preventDefault();
+    privateDrop.classList.add("drop-hover");
+  }));
+  privateDrop.addEventListener("dragleave", () => privateDrop.classList.remove("drop-hover"));
+  privateDrop.addEventListener("drop", (e) => {
+    if (!accepts(e)) return;
+    e.preventDefault();
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = e.dataTransfer.getData(PRIVATE_DRAG);
+    const fields = { value: "private", next: location.pathname + location.search };
+    for (const [name, value] of Object.entries(fields)) {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
+    }
+    document.body.appendChild(form);
+    form.submit();
+  });
+}

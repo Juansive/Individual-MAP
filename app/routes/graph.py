@@ -116,6 +116,7 @@ def build_graph(entries: list[Entry], entry_links: list[EntryLink], paths: dict[
             "featured": e.featured,
             "featuredStyle": style,
             "featuredName": FEATURED_STYLES[style].name if style in FEATURED_STYLES else "",
+            "visibility": e.visibility,  # 公开 / 私密（个人网站），详情面板里可以切换
         })
         links.append({"source": f"kind:{e.kind if e.kind in ENTRY_KINDS else 'other'}",
                       "target": f"entry:{e.id}", "type": "tree"})

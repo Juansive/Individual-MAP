@@ -13,7 +13,7 @@ from app.db import get_session
 from app.models import (ENTRY_KINDS, FEATURED_MAX, FEATURED_STYLES, Attachment, Entry, Skill,
                         default_featured_style)
 from app.routes.links import LINK_CHOICES, delete_links_of, links_of
-from app.web import back_to, get_or_404, redirect, save_form_files, sort_entries, templates
+from app.web import back_to, get_or_404, inbox_files_query, redirect, save_form_files, sort_entries, templates
 
 router = APIRouter()
 
@@ -146,9 +146,7 @@ async def create(request: Request, session: Session = Depends(get_session)):
 @router.get("/entries/{entry_id}")
 def detail(request: Request, entry_id: int, session: Session = Depends(get_session)):
     entry = get_or_404(session, Entry, entry_id)
-    inbox_files = session.exec(
-        select(Attachment).where(Attachment.entry_id.is_(None)).order_by(Attachment.created_at.desc())
-    ).all()
+    inbox_files = session.exec(inbox_files_query().order_by(Attachment.created_at.desc())).all()
     others = [e for e in sort_entries(list(session.exec(select(Entry)).all())) if e.id != entry_id]
     return templates.TemplateResponse(request, "entry_detail.html", {
         "nav": "entries", "entry": entry, "issues": check_entry(entry), "inbox_files": inbox_files,

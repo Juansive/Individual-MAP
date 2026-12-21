@@ -321,3 +321,40 @@ label.check.inline { padding-bottom: 8px; }
   .year::before { left: -18px; }
   .timeline::before { left: 3px; }
 }
+
+/* 公开 / 私密（个人网站） */
+.vis-badge {
+  display: inline-block; padding: 0 7px; border-radius: 99px; font-size: 11px; font-weight: 600; line-height: 18px;
+  border: 1px solid var(--border); color: var(--muted); background: var(--surface-2); white-space: nowrap;
+}
+.vis-badge.public { color: #0b7a55; background: #e3f7ee; border-color: #a9e2c8; }
+.vis-badge.private { color: #6e4bb5; background: #f1ebfd; border-color: #d3c3f5; }
+.vis-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.vis-switch button {
+  border: 0; border-right: 1px solid var(--border); background: none; padding: 6px 10px;
+  font: inherit; font-size: 13px; color: var(--muted); cursor: pointer;
+}
+.vis-switch button:last-child { border-right: 0; }
+.vis-switch button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.vis-switch button:disabled { cursor: default; }
+.vis-switch button.on { color: var(--text); background: var(--surface-2); font-weight: 600; }
+.vis-switch button.on.public { color: #0b7a55; background: #e3f7ee; }
+.vis-switch button.on.private { color: #6e4bb5; background: #f1ebfd; }
+.private-notice { background: #f1ebfd; }
+.head-actions { flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.section-title { margin: 22px 0 0; }
+.private-toolbar { margin: 14px 0 4px; }
+.scan-card { margin: 10px 0 16px; }
+.scan-list { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.scan-list li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.scan-list label { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+/* 拖动文件或经历卡片时，导航栏的「🔒 私密」亮起来提示可以放 */
+body.dragging-item [data-private-drop] { outline: 2px dashed #a58be6; outline-offset: -2px; color: #6e4bb5; }
+[data-private-drop].drop-hover { background: #f1ebfd !important; color: #6e4bb5 !important; }
+.file-tile[draggable="true"] { cursor: grab; }
+@media (prefers-color-scheme: dark) {
+  .vis-badge.public, .vis-switch button.on.public { color: #7ee2b8; background: #133a2b; border-color: #23664b; }
+  .vis-badge.private, .vis-switch button.on.private { color: #c9b5ff; background: #2c2347; border-color: #4f3f80; }
+  .private-notice { background: #2c2347; }
+  [data-private-drop].drop-hover { background: #2c2347 !important; color: #c9b5ff !important; }
+}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import kind_chip, issue_badges, file_tile %}
+{% from "_macros.html" import kind_chip, issue_badges, file_tile, vis_switch, file_vis_actions %}
 {% block title %}{{ entry.title }}{% endblock %}
 {% block content %}
 {% set here = '/entries/%d' % entry.id %}
@@ -14,6 +14,7 @@
       {% endif %}
     </div>
     <div class="head-actions">
+      {{ vis_switch(here ~ '/visibility', entry.visibility, here, entry.title) }}
       <form method="post" action="{{ here }}/feature">
         {% if entry.featured %}
           <button class="btn featured-on" title="点击取消代表作">🏅 代表作</button>
@@ -28,6 +29,10 @@
     </div>
   </div>
 </div>
+
+{% if entry.visibility == VIS_PRIVATE %}
+  <div class="notice private-notice">🔒 这条经历在私密文件夹里，它和它的证明文件都不会出现在个人网站上。</div>
+{% endif %}
 
 {% if issues %}
   <div class="notice">待完善：{{ issue_badges(issues) }} <a href="{{ here }}/edit">去补全 →</a></div>
@@ -104,10 +109,12 @@
 
   <section class="card">
     <h2>证明文件 <span class="muted small">{{ entry.attachments | length }}</span></h2>
+    {% if entry.attachments and entry.visibility == VIS_DEFAULT %}<p class="muted small">公开这条经历后，才能公开它的证明文件；默认都不公开。</p>{% endif %}
     {% if entry.attachments %}
       <div class="file-grid">
         {% for att in entry.attachments %}
           {% call file_tile(att, here) %}
+            {% if entry.visibility != VIS_PRIVATE %}{{ file_vis_actions(att, here, entry.visibility == VIS_PUBLIC) }}{% endif %}
             <form method="post" action="/files/{{ att.id }}/assign"><input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="entry_id" value=""><button class="link-btn">放回待归类</button></form>
           {% endcall %}
         {% endfor %}

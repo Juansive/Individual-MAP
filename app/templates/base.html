@@ -13,6 +13,7 @@
       <a href="/" class="{{ 'active' if nav == 'entries' }}">素材库</a>
       {% set n_inbox = inbox_count() %}
       <a href="/inbox" class="{{ 'active' if nav == 'inbox' }}">待归类{% if n_inbox %}<span class="count">{{ n_inbox }}</span>{% endif %}</a>
+      <a href="/private" class="{{ 'active' if nav == 'private' }}" data-private-drop title="私密文件夹：也可以把文件或经历拖到这里">🔒 私密</a>
       <a href="/skills" class="{{ 'active' if nav == 'skills' }}">技能</a>
       <a href="/graph" class="{{ 'active' if nav == 'graph' }}">✦ 星图</a>
       <a href="/export" class="{{ 'active' if nav == 'export' }}">导出与备份</a>

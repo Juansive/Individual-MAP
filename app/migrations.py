@@ -41,8 +41,14 @@ def add_entry_featured(conn: sqlite3.Connection) -> None:
     add_column(conn, "entry", "featured_style", "VARCHAR NOT NULL DEFAULT ''")
 
 
+def add_visibility(conn: sqlite3.Connection) -> None:
+    """经历和证明文件加“公开 / 私密”（2026-12，个人网站）。老数据都是默认，什么都不会被公开。"""
+    add_column(conn, "entry", "visibility", "VARCHAR NOT NULL DEFAULT ''")
+    add_column(conn, "attachment", "visibility", "VARCHAR NOT NULL DEFAULT ''")
+
+
 # 按顺序排列的升级函数，只能往末尾追加
-MIGRATIONS: list[Migration] = [add_entry_featured]
+MIGRATIONS: list[Migration] = [add_entry_featured, add_visibility]
 
 
 def schema_version(conn: sqlite3.Connection) -> int:

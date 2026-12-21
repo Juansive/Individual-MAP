@@ -7,11 +7,49 @@
   {% for issue in issues %}<span class="issue">{{ issue }}</span>{% endfor %}
 {%- endmacro %}
 
+{# 公开 / 私密的小标记；默认（不公开）什么都不显示 #}
+{% macro vis_badge(v) -%}
+  {% if v == VIS_PUBLIC %}<span class="vis-badge public" title="会出现在个人网站上">🌐 公开</span>
+  {% elif v == VIS_PRIVATE %}<span class="vis-badge private" title="在私密文件夹里，不会出现在个人网站上">🔒 私密</span>{% endif %}
+{%- endmacro %}
+
+{# 三档开关：🔒 私密 / 不公开 / 🌐 公开。从私密切走要二次确认（按钮上的 data-confirm + 隐藏的 confirm=1） #}
+{% macro vis_switch(action, current, next_url, name) -%}
+  {% set from_private = current == VIS_PRIVATE %}
+  <form method="post" action="{{ action }}" class="vis-switch" title="个人网站上是否显示">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    {% if from_private %}<input type="hidden" name="confirm" value="1">{% endif %}
+    <button name="value" value="{{ VIS_PRIVATE }}" class="{{ 'on private' if from_private }}" {{ 'disabled' if from_private }}>🔒 私密</button>
+    <button name="value" value="{{ VIS_DEFAULT }}" class="{{ 'on' if current == VIS_DEFAULT }}" {{ 'disabled' if current == VIS_DEFAULT }}
+      {% if from_private %}data-confirm="「{{ name }}」在私密文件夹里，确定要移出吗？"{% endif %}>不公开</button>
+    <button name="value" value="{{ VIS_PUBLIC }}" class="{{ 'on public' if current == VIS_PUBLIC }}" {{ 'disabled' if current == VIS_PUBLIC }}
+      {% if from_private %}data-confirm="「{{ name }}」在私密文件夹里，确定要公开到个人网站吗？"{% endif %}>🌐 公开</button>
+  </form>
+{%- endmacro %}
+
+{# 文件卡片上的公开 / 私密操作。entry_public：所属经历是否已公开（没公开就不能公开文件） #}
+{% macro file_vis_actions(att, next_url, entry_public=false) -%}
+  <div class="file-actions">
+    {% if att.visibility == VIS_PRIVATE %}
+      <form method="post" action="/files/{{ att.id }}/visibility"><input type="hidden" name="next" value="{{ next_url }}"><input type="hidden" name="confirm" value="1">
+        <button class="link-btn" name="value" value="{{ VIS_DEFAULT }}" data-confirm="「{{ att.original_name }}」在私密文件夹里，确定要移出吗？">移出私密</button></form>
+    {% else %}
+      {% if entry_public %}
+        <form method="post" action="/files/{{ att.id }}/visibility"><input type="hidden" name="next" value="{{ next_url }}">
+          {% if att.visibility == VIS_PUBLIC %}<button class="link-btn" name="value" value="{{ VIS_DEFAULT }}">取消公开</button>
+          {% else %}<button class="link-btn" name="value" value="{{ VIS_PUBLIC }}">🌐 公开</button>{% endif %}</form>
+      {% endif %}
+      <form method="post" action="/files/{{ att.id }}/visibility"><input type="hidden" name="next" value="{{ next_url }}">
+        <button class="link-btn" name="value" value="{{ VIS_PRIVATE }}">🔒 设为私密</button></form>
+    {% endif %}
+  </div>
+{%- endmacro %}
+
 {% macro entry_card(e) -%}
   {% set issues = check_entry(e) %}
-  <a class="entry-card {{ 'featured' if e.featured }}" href="/entries/{{ e.id }}" style="--kind: {{ kind_of(e.kind).color }}">
+  <a class="entry-card {{ 'featured' if e.featured }}" href="/entries/{{ e.id }}" data-entry-id="{{ e.id }}" style="--kind: {{ kind_of(e.kind).color }}">
     <div class="entry-card-head">
-      <span>{{ kind_chip(e.kind) }}{% if e.featured %} <span class="featured-badge" title="代表作">🏅 代表作</span>{% endif %}</span>
+      <span>{{ kind_chip(e.kind) }}{% if e.featured %} <span class="featured-badge" title="代表作">🏅 代表作</span>{% endif %} {{ vis_badge(e.visibility) }}</span>
       <span class="period">{{ e.period_text() }}</span>
     </div>
     <div class="entry-title">{{ e.title }}</div>
@@ -29,7 +67,7 @@
 {%- endmacro %}
 
 {% macro file_tile(att, next_url, actions=true) -%}
-  <div class="file-tile">
+  <div class="file-tile" draggable="true" data-att-id="{{ att.id }}">
     <a class="file-preview" href="/files/{{ att.id }}" target="_blank" rel="noopener">
       {% if att.is_image %}
         <img src="/files/{{ att.id }}" alt="{{ att.original_name }}" loading="lazy">
@@ -38,7 +76,7 @@
       {% endif %}
     </a>
     <div class="file-name" title="{{ att.original_name }}">{{ att.original_name }}</div>
-    <div class="file-sub">{{ filesize(att.size) }} · {{ att.created_at.strftime('%Y-%m-%d') }}</div>
+    <div class="file-sub">{{ filesize(att.size) }} · {{ att.created_at.strftime('%Y-%m-%d') }} {{ vis_badge(VIS_PRIVATE if att.is_private else att.visibility) }}</div>
     {% if actions %}
     <div class="file-actions">
       <form method="post" action="/files/{{ att.id }}/reveal"><input type="hidden" name="next" value="{{ next_url }}"><button class="link-btn">在文件夹中显示</button></form>

@@ -11,12 +11,18 @@ from app import vault
 from app.completeness import check_entry
 from app.config import STATIC_DIR, TEMPLATES_DIR
 from app.db import engine
-from app.models import ENTRY_KINDS, FEATURED_MAX, FEATURED_STYLES, Attachment, Entry, default_featured_style, kind_of
+from app.models import (ENTRY_KINDS, FEATURED_MAX, FEATURED_STYLES, VIS_DEFAULT, VIS_PRIVATE, VIS_PUBLIC, Attachment,
+                        Entry, default_featured_style, kind_of, sensitive_word)
+
+
+def inbox_files_query():
+    """待归类的文件：没归到条目、也不在私密文件夹里。"""
+    return select(Attachment).where(Attachment.entry_id.is_(None), Attachment.visibility != VIS_PRIVATE)
 
 
 def inbox_count() -> int:
     with Session(engine) as session:
-        return session.exec(select(func.count()).select_from(Attachment).where(Attachment.entry_id.is_(None))).one()
+        return session.exec(select(func.count()).select_from(inbox_files_query().subquery())).one()
 
 
 def format_size(n: int) -> str:
@@ -42,6 +48,7 @@ templates.env.globals.update(
     ENTRY_KINDS=ENTRY_KINDS,
     FEATURED_MAX=FEATURED_MAX,
     FEATURED_STYLES=FEATURED_STYLES,
+    VIS_DEFAULT=VIS_DEFAULT, VIS_PUBLIC=VIS_PUBLIC, VIS_PRIVATE=VIS_PRIVATE,
     default_featured_style=default_featured_style,
     kind_of=kind_of,
     check_entry=check_entry,
@@ -75,15 +82,26 @@ def sort_entries(entries: list[Entry]) -> list[Entry]:
     return sorted(entries, key=lambda e: (e.start or "", e.id), reverse=True)
 
 
-async def save_form_files(session: Session, form: FormData, entry: Entry | None) -> str:
-    """保存表单里名为 files 的所有上传文件，返回给用户看的结果说明。"""
-    saved, reused, skipped = 0, 0, []
+async def save_form_files(session: Session, form: FormData, entry: Entry | None, private: bool = False) -> str:
+    """保存表单里名为 files 的所有上传文件，返回给用户看的结果说明。
+
+    private=True：上传到私密文件夹。否则文件名像身份证、护照这类的也自动放进私密文件夹。
+    """
+    saved, reused, skipped, locked, auto_private = 0, 0, [], 0, []
     for f in form.getlist("files"):
         if not isinstance(f, UploadFile) or not f.filename:
             continue
-        att, created = vault.save_upload(session, await f.read(), f.filename, entry)
+        make_private = private or bool(sensitive_word(f.filename))
+        att, created = vault.save_upload(session, await f.read(), f.filename, entry, make_private)
         if created:
             saved += 1
+            if make_private and not private:
+                auto_private.append(f.filename)
+        elif private and att.visibility != VIS_PRIVATE:
+            # 之前存过的文件，这次拖进了私密文件夹：直接设为私密
+            att.visibility = VIS_PRIVATE
+            vault.organize(att)
+            locked += 1
         elif entry is not None and att.entry_id is None:
             # 这个文件之前丢在“待归类”里，现在顺手归到这个条目
             vault.assign(att, entry)
@@ -96,6 +114,10 @@ async def save_form_files(session: Session, form: FormData, entry: Entry | None)
         parts.append(f"保存了 {saved} 个文件")
     if reused:
         parts.append(f"{reused} 个文件已从待归类移入")
+    if locked:
+        parts.append(f"{locked} 个之前存过的文件已设为私密")
     if skipped:
         parts.append(f"{len(skipped)} 个文件之前已存过，已跳过（{'、'.join(skipped[:3])}）")
+    if auto_private:
+        parts.append(f"「{'、'.join(auto_private[:3])}」看起来是敏感资料，已自动放进 🔒 私密文件夹（可以在那里移出）")
     return "，".join(parts)

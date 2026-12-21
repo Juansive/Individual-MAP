@@ -1401,6 +1401,32 @@ function relatedList(nodes, labels = []) {
     <li><button type="button" data-id="${esc(n.id)}" style="--c:${n.color}">${labels[i] ? `<em>${esc(labels[i])}</em>` : ""}${esc(n.label)}<small>${esc(n.period ?? "")}</small></button></li>`).join("")}</ul>`;
 }
 
+// ---------- 个人网站：公开 / 私密 ----------
+// 三档：🔒 私密 / 不公开 / 🌐 公开。规则在后端（app/visibility.py）：从私密切走要二次确认
+const VIS_OPTIONS = [["private", "🔒 私密"], ["", "不公开"], ["public", "🌐 公开"]];
+
+function visibilitySwitch(node) {
+  const current = node.visibility ?? "";
+  return `<h3>个人网站</h3><div class="vis-switch">${VIS_OPTIONS.map(([value, label]) =>
+    `<button type="button" data-vis="${value}" class="${value === current ? `on ${value}` : ""}" ${value === current ? "disabled" : ""}>${label}</button>`
+  ).join("")}</div>`;
+}
+
+async function setVisibility(node, value, confirmed = false) {
+  const body = new FormData();
+  body.append("value", value);
+  if (confirmed) body.append("confirm", "1");
+  const resp = await fetch(`${node.url}/visibility`, { method: "POST", body, headers: { Accept: "application/json" } });
+  const result = await resp.json();
+  if (result.needConfirm) {
+    if (confirm(result.msg)) return setVisibility(node, value, true);
+    return;
+  }
+  if (result.ok) node.visibility = result.visibility;
+  if (result.msg) showToast(esc(result.msg));
+  if (state.selected === node) openPanel(node);
+}
+
 function openPanel(node) {
   let html = `<button type="button" class="panel-close" title="关闭">✕</button>`;
   if (node.type === "entry") {
@@ -1417,6 +1443,7 @@ function openPanel(node) {
       ${rels.length ? `<h3>关联经历</h3>${relatedList(rels.map((r) => r.node), rels.map((r) => r.label))}` : ""}
       <h3>证明文件</h3><p>${node.files ? `${node.files} 个` : "暂无"}</p>
       ${node.issues.length ? `<h3>待完善</h3><div class="tip-foot">${node.issues.map((i) => `<span class="tip-issue">${esc(i)}</span>`).join("")}</div>` : ""}
+      ${visibilitySwitch(node)}
       <div class="panel-actions"><a class="primary" href="${node.url}">打开详情</a><a href="${node.url}/edit">编辑</a></div>`;
   } else {
     const entries = node.neighbors.filter((n) => n.type === "entry");
@@ -1435,6 +1462,9 @@ function openPanel(node) {
   panel.querySelector(".panel-close").addEventListener("click", clearSelection);
   panel.querySelectorAll("[data-id]").forEach((btn) =>
     btn.addEventListener("click", () => selectNode(nodeById.get(btn.dataset.id)))
+  );
+  panel.querySelectorAll("[data-vis]").forEach((btn) =>
+    btn.addEventListener("click", () => setVisibility(node, btn.dataset.vis))
   );
 }
 

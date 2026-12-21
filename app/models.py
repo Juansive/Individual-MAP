@@ -5,6 +5,8 @@
 - Attachment 证明文件，属于某个条目；entry_id 为空表示还在“待归类”
 - EntryLink  条目之间的关联（比如奖项来自某个项目）
 - KindEvolution 大类在星图里的进化路线（恒星、行星……），选定后不变
+
+经历和证明文件都有 visibility（公开 / 私密），决定能不能出现在个人网站上，规则见 app/visibility.py。
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -77,6 +79,25 @@ def default_featured_style(kind: str) -> str:
     return DEFAULT_FEATURED_STYLE.get(kind, "crown")
 
 
+# 公开 / 私密：存在 Entry.visibility 和 Attachment.visibility 里
+VIS_DEFAULT = ""          # 默认：不公开，也不算私密
+VIS_PUBLIC = "public"     # 公开：会出现在个人网站上
+VIS_PRIVATE = "private"   # 私密：放在私密文件夹里，要公开或移出必须二次确认
+
+# 文件名里有这些词，上传时自动放进私密文件夹（不分大小写）
+SENSITIVE_WORDS = (
+    "身份证", "护照", "户口", "银行卡", "银行流水", "学生证", "社保", "医保", "驾驶证", "驾照",
+    "签证", "通行证", "结婚证", "体检", "病历", "合同", "工资", "薪资", "收入证明",
+    "id card", "idcard", "passport",
+)
+
+
+def sensitive_word(name: str) -> str:
+    """文件名像敏感资料就返回命中的词，否则返回空字符串。"""
+    lower = name.lower()
+    return next((w for w in SENSITIVE_WORDS if w in lower), "")
+
+
 @dataclass(frozen=True)
 class SkillCategory:
     label: str
@@ -131,6 +152,7 @@ class Entry(SQLModel, table=True):
     highlights: str = ""   # 成果要点，一行一条
     featured: bool = False      # 代表作（最多 FEATURED_MAX 条）
     featured_style: str = ""    # 代表作的星图特效，FEATURED_STYLES 的 key；取消代表作后保留，再设回来还是它
+    visibility: str = ""        # VIS_DEFAULT / VIS_PUBLIC / VIS_PRIVATE
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
     updated_at: NaiveDatetime = Field(default_factory=datetime.now)
 
@@ -175,9 +197,15 @@ class Attachment(SQLModel, table=True):
     sha256: str = Field(index=True, unique=True)  # 用内容哈希去重：同一个文件只存一份
     mime: str = ""
     size: int = 0
+    visibility: str = ""           # VIS_DEFAULT / VIS_PUBLIC / VIS_PRIVATE；公开还要求所属经历也公开
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
 
     entry: Optional[Entry] = Relationship(back_populates="attachments")
+
+    @property
+    def is_private(self) -> bool:
+        """自己是私密的，或者所属经历是私密的（私密经历的文件都按私密处理）。"""
+        return self.visibility == VIS_PRIVATE or (self.entry is not None and self.entry.visibility == VIS_PRIVATE)
 
     @property
     def is_image(self) -> bool:

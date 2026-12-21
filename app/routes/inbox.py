@@ -4,16 +4,14 @@ from sqlmodel import Session, select
 
 from app.db import get_session
 from app.models import Attachment, Entry
-from app.web import redirect, save_form_files, sort_entries, templates
+from app.web import inbox_files_query, redirect, save_form_files, sort_entries, templates
 
 router = APIRouter()
 
 
 @router.get("/inbox")
 def inbox(request: Request, session: Session = Depends(get_session)):
-    files = session.exec(
-        select(Attachment).where(Attachment.entry_id.is_(None)).order_by(Attachment.created_at.desc())
-    ).all()
+    files = session.exec(inbox_files_query().order_by(Attachment.created_at.desc())).all()
     return templates.TemplateResponse(request, "inbox.html", {
         "nav": "inbox",
         "files": files,
