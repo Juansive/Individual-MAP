@@ -1,7 +1,7 @@
 """个人主页设置：个人资料（会公开显示）+ 公开内容总览（批量设置公开 / 私密）。
 
 网站生成在 app/sitegen.py；/site/preview/ 每次打开都会重新生成，看到的就是要发布的样子。
-发布（第 5 步）也放在这个页面。
+发布在 app/publish.py：/site/publish 是发布清单（第二道保险），确认后推送到 git 仓库。
 """
 from datetime import datetime
 from itertools import groupby
@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from sqlmodel import Session, select
 from starlette.datastructures import UploadFile
 
-from app import sitegen, visibility
+from app import publish, sitegen, visibility
 from app.config import PROFILE_DIR, SITE_DIR
 from app.db import get_session
 from app.models import ENTRY_KINDS, VIS_PRIVATE, VIS_PUBLIC, Entry, Profile, kind_of
@@ -67,6 +67,7 @@ def site_page(request: Request, show: str = "all", session: Session = Depends(ge
     order = list(ENTRY_KINDS)
     shown = sorted(sort_entries(shown), key=lambda e: order.index(e.kind) if e.kind in order else len(order))
     groups = [(kind_of(k), list(items)) for k, items in groupby(shown, key=lambda e: e.kind)]
+    state = publish.get_state(session)
     return templates.TemplateResponse(request, "site.html", {
         "nav": "site",
         "profile": profile,
@@ -75,6 +76,8 @@ def site_page(request: Request, show: str = "all", session: Session = Depends(ge
         "show": show,
         "show_filters": SHOW_FILTERS,
         "public_files": public_files,
+        "state": state,
+        "site_url": publish.site_url(state.repo_url),
     })
 
 
@@ -166,3 +169,64 @@ def preview(path: str, session: Session = Depends(get_session)):
     if not target.is_relative_to(SITE_DIR.resolve()) or not target.is_file():
         raise HTTPException(404, "网站里没有这个文件")
     return FileResponse(target, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/site/publish-settings")
+async def save_publish_settings(request: Request, session: Session = Depends(get_session)):
+    form = await request.form()
+    url = str(form.get("repo_url", "")).strip()
+    branch = str(form.get("branch", "")).strip() or "main"
+    error = publish.validate_repo_url(url)
+    if error:
+        return redirect("/site", error)
+    if not all(c.isalnum() or c in "-_./" for c in branch) or branch.startswith("-"):
+        return redirect("/site", "分支名只能用字母、数字和 - _ . /")
+    state = publish.get_state(session)
+    state.repo_url, state.branch = url, branch
+    session.add(state)
+    session.commit()
+    return redirect("/site", "发布设置已保存")
+
+
+@router.get("/site/publish")
+def publish_page(request: Request, session: Session = Depends(get_session)):
+    """发布清单：这次会新公开 / 撤下什么。标红的必须逐条勾选。"""
+    data, _, changes = publish.current_diff(session)
+    state = publish.get_state(session)
+    return templates.TemplateResponse(request, "publish.html", {
+        "nav": "site",
+        "changes": changes,
+        "state": state,
+        "repo_error": publish.validate_repo_url(state.repo_url),
+        "site_url": publish.site_url(state.repo_url),
+        "summary": summarize(data.profile, list(session.exec(select(Entry)).all())),
+        "preview_files": {f.path: f for it in data.entries for f in it.files},
+    })
+
+
+@router.get("/site/publish/file/{path:path}")
+def publish_file(path: str, session: Session = Depends(get_session)):
+    """发布清单里的缩略图：只给这次要发布的文件。"""
+    data = sitegen.collect(session)
+    for it in data.entries:
+        for f in it.files:
+            if f.path == path:
+                return FileResponse(f.source)
+    raise HTTPException(404, "没有这个文件")
+
+
+@router.post("/site/publish")
+async def do_publish(request: Request, session: Session = Depends(get_session)):
+    form = await request.form()
+    if form.get("confirm_all") != "1":
+        return redirect("/site/publish", "请先勾选“我确认以上内容可以公开”")
+    try:
+        changed, _ = publish.publish(session, set(form.getlist("ack")))
+    except publish.PublishError as e:
+        return redirect("/site/publish", f"发布失败：{e}")
+    state = publish.get_state(session)
+    url = publish.site_url(state.repo_url)
+    msg = "已发布" if changed else "网站内容没有变化，已同步到仓库"
+    if url:
+        msg += f"：{url}（GitHub Pages 一般一两分钟后更新）"
+    return redirect("/site", msg)

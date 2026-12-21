@@ -6,6 +6,7 @@
 - EntryLink  条目之间的关联（比如奖项来自某个项目）
 - KindEvolution 大类在星图里的进化路线（恒星、行星……），选定后不变
 - Profile    个人主页的资料（姓名、简介、头像、联系方式），只有一行
+- PublishState 个人网站的发布设置（仓库地址）和上次发布的内容快照，只有一行
 
 经历和证明文件都有 visibility（公开 / 私密），决定能不能出现在个人网站上，规则见 app/visibility.py。
 """
@@ -247,3 +248,12 @@ class Profile(SQLModel, table=True):
                 continue
             items.append((name or url.split("://", 1)[1].rstrip("/"), url))
         return items
+
+
+class PublishState(SQLModel, table=True):
+    """个人网站的发布设置和上次发布的内容快照（见 app/publish.py）。只有一行（id=1）；新表由 create_all 自动建。"""
+    id: Optional[int] = Field(default=1, primary_key=True)
+    repo_url: str = ""                  # 推送到哪个仓库，比如 https://github.com/用户名/用户名.github.io.git
+    branch: str = "main"
+    last_snapshot: str = ""             # 上次发布的内容摘要（JSON），用来列出这次改了什么
+    last_published_at: Optional[NaiveDatetime] = None

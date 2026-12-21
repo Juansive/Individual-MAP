@@ -58,9 +58,10 @@ templates.env.globals.update(
 
 
 def redirect(url: str, msg: str = "") -> RedirectResponse:
-    """跳转到 url，并在页面顶部显示一条提示。"""
+    """跳转到 url，并在页面顶部显示一条提示。url 里的 #锚点 要放在最后，提示才传得到服务器。"""
     if msg:
-        url += ("&" if "?" in url else "?") + "msg=" + quote(msg)
+        url, hash_, anchor = url.partition("#")
+        url += ("&" if "?" in url else "?") + "msg=" + quote(msg) + hash_ + anchor
     return RedirectResponse(url, status_code=303)
 
 

@@ -23,6 +23,28 @@
   {% for w in summary.warnings %}<div class="notice small-notice">⚠ {{ w }}</div>{% endfor %}
 </section>
 
+<section class="card" id="publish">
+  <div class="section-head">
+    <h2>🚀 发布</h2>
+    {% if state.last_published_at %}<span class="muted small">上次发布：{{ state.last_published_at.strftime('%Y-%m-%d %H:%M') }}{% if site_url %} · <a href="{{ site_url }}" target="_blank" rel="noopener">{{ site_url }}</a>{% endif %}</span>
+    {% else %}<span class="muted small">还没发布过</span>{% endif %}
+  </div>
+  <form class="publish-settings" method="post" action="/site/publish-settings">
+    <label class="repo">GitHub 仓库地址<input name="repo_url" value="{{ state.repo_url }}" placeholder="https://github.com/你的用户名/你的用户名.github.io.git"></label>
+    <label class="branch">分支<input name="branch" value="{{ state.branch or 'main' }}"></label>
+    <button class="btn">保存</button>
+  </form>
+  <details class="publish-help">
+    <summary>第一次发布要做什么？</summary>
+    <ol>
+      <li>在 GitHub 上新建一个<b>公开</b>仓库，名字叫 <code>你的用户名.github.io</code>（网址就是 https://你的用户名.github.io/）。用别的名字也行，网址会多一段仓库名，而且要到仓库的 Settings → Pages 里选“Deploy from a branch”、main 分支。</li>
+      <li>把仓库地址填到上面保存。这个仓库只放生成的网站，<b>不要</b>用存代码的仓库。</li>
+      <li>点“检查并发布”，看完清单确认发布。第一次推送时 Windows 可能弹窗让你登录 GitHub，程序不会保存你的密码。</li>
+    </ol>
+  </details>
+  <div class="form-actions"><a class="btn primary" href="/site/publish">检查并发布 →</a></div>
+</section>
+
 <section class="card">
   <div class="section-head">
     <h2>个人资料</h2>

@@ -5,6 +5,7 @@ IMAP_DATA_DIR 必须在导入 app 之前设置好，所以放在这个文件最�
 """
 import os
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -21,6 +22,12 @@ from app import config  # noqa: E402
 assert config.DATA_DIR == _TEST_DATA, "测试没有使用临时数据目录，停止运行以保护真实数据"
 
 
+def _force_remove(func, path, _exc):
+    """Windows 上 git 的对象文件是只读的，删之前先去掉只读属性（发布测试会在 data/site 里建 .git）。"""
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
 @pytest.fixture
 def client():
     """每个测试都从一个空的素材库开始。"""
@@ -29,7 +36,8 @@ def client():
 
     engine.dispose()
     for d in (config.VAULT_DIR, config.TRASH_DIR, config.BACKUP_DIR, config.PROFILE_DIR, config.SITE_DIR):
-        shutil.rmtree(d, ignore_errors=True)
+        if d.exists():
+            shutil.rmtree(d, onexc=_force_remove)
     if config.DB_PATH.exists():
         config.DB_PATH.unlink()
     config.ensure_dirs()
