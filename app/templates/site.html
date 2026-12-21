@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% from "_macros.html" import vis_badge %}
+{% block title %}个人主页{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>🌐 个人主页</h1>
+  <p class="muted">从素材库生成你的个人网站。这里管两件事：网站上显示的个人资料，以及哪些经历会公开。网站生成和发布之后也放在这里。</p>
+</div>
+
+{# 顶部汇总：网站上会出现什么，还缺什么 #}
+<section class="card site-summary">
+  <div class="summary-stats">
+    <div><b>{{ summary.entries }}</b><span>条经历</span></div>
+    <div><b>{{ summary.files }}</b><span>个证明文件</span></div>
+    <div><b>{{ summary.featured }}</b><span>条代表作</span></div>
+    <div class="muted-stat"><b>{{ summary.private }}</b><span>条私密，不会出现</span></div>
+  </div>
+  <p class="muted small summary-note">以上是网站上会出现的内容。</p>
+  {% for w in summary.warnings %}<div class="notice small-notice">⚠ {{ w }}</div>{% endfor %}
+</section>
+
+<section class="card">
+  <div class="section-head">
+    <h2>个人资料</h2>
+    <span class="public-hint">这里填的内容都会公开显示在网站上</span>
+  </div>
+  <form class="profile-form" method="post" action="/site/profile" enctype="multipart/form-data">
+    <div class="avatar-box">
+      {% if profile.avatar %}
+        <img class="avatar" src="/site/avatar?v={{ profile.avatar }}" alt="头像">
+      {% else %}
+        <div class="avatar placeholder">{{ profile.name[:1] or '🙂' }}</div>
+      {% endif %}
+      <label class="btn small">{{ '更换头像' if profile.avatar else '上传头像' }}<input type="file" name="avatar" accept="image/png,image/jpeg,image/webp,image/gif" hidden data-avatar-input></label>
+      {% if profile.avatar %}<label class="small muted"><input type="checkbox" name="remove_avatar" value="1"> 删除头像</label>{% endif %}
+    </div>
+    <div class="profile-fields">
+      <label>姓名<input name="name" value="{{ profile.name }}" placeholder="比如：张小明" maxlength="40"></label>
+      <label>一句话介绍<input name="headline" value="{{ profile.headline }}" placeholder="比如：软件工程大三 · 后端开发方向" maxlength="80"></label>
+      <label class="wide">简介<textarea name="bio" rows="4" placeholder="几句话介绍自己：在学什么、做过什么、想找什么样的机会">{{ profile.bio }}</textarea></label>
+      <label>邮箱<input name="email" type="email" value="{{ profile.email }}" placeholder="可以留空">
+        <span class="field-hint">公开后可能收到垃圾邮件，不想公开就留空</span></label>
+      <label>链接<textarea name="links" rows="3" placeholder="一行一个：名称 | 网址&#10;GitHub | https://github.com/你的用户名&#10;博客 | https://...">{{ profile.links }}</textarea>
+        <span class="field-hint">手机号、微信这类私人信息不建议放</span></label>
+    </div>
+    <div class="form-actions"><button class="btn primary">保存资料</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <div class="section-head">
+    <h2>公开内容总览</h2>
+    <div class="view-toggle">
+      {% for key, label in show_filters.items() %}
+        <a href="/site?show={{ key }}" class="{{ 'active' if show == key }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="muted small">勾选后批量设置。证明文件要到经历的详情页里逐个公开；经历公开后，它的文件默认仍不公开。</p>
+
+  {% if groups %}
+  <form method="post" action="/site/batch" data-batch-form>
+    <input type="hidden" name="show" value="{{ show }}">
+    <input type="hidden" name="confirm" value="0">
+    <div class="batch-bar">
+      <label><input type="checkbox" data-check-all> 全选</label>
+      <span class="muted small" data-selected-count>未选择</span>
+      <button class="btn small" name="value" value="{{ VIS_PUBLIC }}">🌐 公开所选</button>
+      <button class="btn small" name="value" value="{{ VIS_DEFAULT }}">不公开</button>
+      <button class="btn small" name="value" value="{{ VIS_PRIVATE }}">🔒 放进私密</button>
+    </div>
+    {% for kind, items in groups %}
+      <h3 class="overview-kind" style="--kind: {{ kind.color }}">{{ kind.label }} <span class="muted small">{{ items | length }}</span></h3>
+      <ul class="overview-list">
+        {% for e in items %}
+          {% set n_files = e.attachments | length %}
+          <li class="{{ 'is-public' if e.visibility == VIS_PUBLIC }}">
+            <label class="ov-check"><input type="checkbox" name="entry_id" value="{{ e.id }}" {% if e.visibility == VIS_PRIVATE %}data-private{% endif %}></label>
+            <span class="ov-name"><a class="ov-title" href="/entries/{{ e.id }}">{{ e.title }}</a>{% if e.featured %}<span class="featured-badge" title="代表作">🏅 代表作</span>{% endif %}</span>
+            <span class="period">{{ e.period_text() }}</span>
+            <span class="ov-files">{% if n_files %}📎 {{ public_files(e) }}/{{ n_files }} 公开{% endif %}</span>
+            <span class="ov-state">{% if e.visibility %}{{ vis_badge(e.visibility) }}{% else %}<span class="muted small">不公开</span>{% endif %}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endfor %}
+  </form>
+  {% else %}
+    <div class="empty">{{ '还没有经历' if show == 'all' else '没有这种状态的经历' }}</div>
+  {% endif %}
+</section>
+{% endblock %}

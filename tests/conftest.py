@@ -28,7 +28,7 @@ def client():
     from app.main import app
 
     engine.dispose()
-    for d in (config.VAULT_DIR, config.TRASH_DIR, config.BACKUP_DIR):
+    for d in (config.VAULT_DIR, config.TRASH_DIR, config.BACKUP_DIR, config.PROFILE_DIR):
         shutil.rmtree(d, ignore_errors=True)
     if config.DB_PATH.exists():
         config.DB_PATH.unlink()

@@ -5,9 +5,11 @@
 - Attachment 证明文件，属于某个条目；entry_id 为空表示还在“待归类”
 - EntryLink  条目之间的关联（比如奖项来自某个项目）
 - KindEvolution 大类在星图里的进化路线（恒星、行星……），选定后不变
+- Profile    个人主页的资料（姓名、简介、头像、联系方式），只有一行
 
 经历和证明文件都有 visibility（公开 / 私密），决定能不能出现在个人网站上，规则见 app/visibility.py。
 """
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
@@ -218,3 +220,30 @@ class Attachment(SQLModel, table=True):
     @property
     def ext(self) -> str:
         return self.original_name.rsplit(".", 1)[-1].upper() if "." in self.original_name else "FILE"
+
+
+class Profile(SQLModel, table=True):
+    """个人主页的资料，全部会公开显示在个人网站上。只有一行（id=1）；新表由 create_all 自动建。"""
+    id: Optional[int] = Field(default=1, primary_key=True)
+    name: str = ""       # 姓名，网站标题
+    headline: str = ""   # 一句话介绍，比如“软件工程大三 · 后端方向”
+    bio: str = ""        # 简介，可以多行
+    email: str = ""
+    links: str = ""      # 一行一个：名称 | 网址
+    avatar: str = ""     # 头像文件名（在 data/profile/ 里），空表示没有头像
+    updated_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+    def link_items(self) -> list[tuple[str, str]]:
+        """把 links 解析成 [(名称, 网址)]。网址没写 http 的自动补上 https://；其他协议（比如 javascript:）直接丢掉。"""
+        items = []
+        for line in self.links.splitlines():
+            name, _, url = line.partition("|") if "|" in line else ("", "", line)
+            name, url = name.strip(), url.strip()
+            if not url:
+                continue
+            if not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)", url):  # 没写协议（“域名:端口”不算协议）
+                url = "https://" + url
+            if not url.lower().startswith(("http://", "https://")):
+                continue
+            items.append((name or url.split("://", 1)[1].rstrip("/"), url))
+        return items

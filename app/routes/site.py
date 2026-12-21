@@ -1,0 +1,151 @@
+"""个人主页设置：个人资料（会公开显示）+ 公开内容总览（批量设置公开 / 私密）。
+
+以后的网站生成（第 3 步）和发布（第 5 步）也放在这个页面。
+"""
+from datetime import datetime
+from itertools import groupby
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
+from sqlmodel import Session, select
+from starlette.datastructures import UploadFile
+
+from app import visibility
+from app.config import PROFILE_DIR
+from app.db import get_session
+from app.models import ENTRY_KINDS, VIS_PRIVATE, VIS_PUBLIC, Entry, Profile, kind_of
+from app.web import redirect, sort_entries, templates
+
+router = APIRouter()
+
+AVATAR_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+AVATAR_MAX = 5 * 1024 * 1024
+SHOW_FILTERS = {"all": "全部", "public": "已公开", "default": "不公开", "private": "私密"}
+
+
+def get_profile(session: Session) -> Profile:
+    """读个人资料；还没保存过就返回一份空的（不写进数据库）。"""
+    return session.get(Profile, 1) or Profile(id=1)
+
+
+def public_files(entry: Entry) -> int:
+    """这条经历在网站上会显示几个证明文件（经历本身要公开）。"""
+    if entry.visibility != VIS_PUBLIC:
+        return 0
+    return sum(1 for att in entry.attachments if att.visibility == VIS_PUBLIC)
+
+
+def summarize(profile: Profile, entries: list[Entry]) -> dict:
+    """顶部汇总：网站上会出现什么，还缺什么。"""
+    public = [e for e in entries if e.visibility == VIS_PUBLIC]
+    warnings = []
+    if not profile.name.strip():
+        warnings.append("还没填姓名，网站标题会是空的")
+    if not public:
+        warnings.append("还没有公开任何经历，网站上只有个人资料")
+    hidden_featured = [e.title for e in entries if e.featured and e.visibility != VIS_PUBLIC]
+    if hidden_featured:
+        warnings.append(f"代表作「{'」「'.join(hidden_featured)}」还没公开，网站的代表作板块不会显示")
+    return {
+        "entries": len(public),
+        "files": sum(public_files(e) for e in public),
+        "featured": sum(1 for e in public if e.featured),
+        "private": sum(1 for e in entries if e.visibility == VIS_PRIVATE),
+        "warnings": warnings,
+    }
+
+
+@router.get("/site")
+def site_page(request: Request, show: str = "all", session: Session = Depends(get_session)):
+    profile = get_profile(session)
+    entries = list(session.exec(select(Entry)).all())
+    show = show if show in SHOW_FILTERS else "all"
+    shown = entries if show == "all" else [e for e in entries if (e.visibility or "default") == show]
+    # 按类型分组（顺序和 ENTRY_KINDS 一致），组内按时间倒序
+    order = list(ENTRY_KINDS)
+    shown = sorted(sort_entries(shown), key=lambda e: order.index(e.kind) if e.kind in order else len(order))
+    groups = [(kind_of(k), list(items)) for k, items in groupby(shown, key=lambda e: e.kind)]
+    return templates.TemplateResponse(request, "site.html", {
+        "nav": "site",
+        "profile": profile,
+        "summary": summarize(profile, entries),
+        "groups": groups,
+        "show": show,
+        "show_filters": SHOW_FILTERS,
+        "public_files": public_files,
+    })
+
+
+@router.post("/site/profile")
+async def save_profile(request: Request, session: Session = Depends(get_session)):
+    form = await request.form()
+    profile = get_profile(session)
+    for field in ("name", "headline", "bio", "email", "links"):
+        setattr(profile, field, str(form.get(field, "")).strip())
+
+    msg = "个人资料已保存"
+    upload = form.get("avatar")
+    if form.get("remove_avatar"):
+        remove_avatar(profile)
+        msg += "，头像已删除"
+    elif isinstance(upload, UploadFile) and upload.filename:
+        data = await upload.read()
+        ext = AVATAR_TYPES.get(upload.content_type or "")
+        if ext is None:
+            return redirect("/site", "头像只支持 PNG、JPG、WebP、GIF 图片")
+        if len(data) > AVATAR_MAX:
+            return redirect("/site", "头像图片太大了，请换一张 5 MB 以内的")
+        remove_avatar(profile)
+        # 文件名带时间：换了头像浏览器不会还显示旧的
+        profile.avatar = f"avatar_{datetime.now():%Y%m%d%H%M%S}{ext}"
+        PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        (PROFILE_DIR / profile.avatar).write_bytes(data)
+        msg += "，头像已更新"
+
+    profile.updated_at = datetime.now()
+    session.add(profile)
+    session.commit()
+    return redirect("/site", msg)
+
+
+def remove_avatar(profile: Profile) -> None:
+    if profile.avatar:
+        (PROFILE_DIR / profile.avatar).unlink(missing_ok=True)
+        profile.avatar = ""
+
+
+@router.get("/site/avatar")
+def avatar(session: Session = Depends(get_session)):
+    profile = get_profile(session)
+    path = PROFILE_DIR / Path(profile.avatar).name if profile.avatar else None
+    if path is None or not path.exists():
+        raise HTTPException(404, "还没有头像")
+    return FileResponse(path)
+
+
+@router.post("/site/batch")
+async def batch_visibility(request: Request, session: Session = Depends(get_session)):
+    """总览里勾选的经历一起设置。私密的没确认就跳过（第一道保险在批量里同样有效）。"""
+    form = await request.form()
+    value = form.get("value", "")
+    confirmed = form.get("confirm") == "1"
+    back = "/site" + (f"?show={form['show']}" if form.get("show") in SHOW_FILTERS else "")
+    changed = skipped = 0
+    for entry_id in form.getlist("entry_id"):
+        entry = session.get(Entry, int(entry_id))
+        if entry is None or entry.visibility == value:
+            continue
+        result = visibility.set_entry(entry, value, confirmed)
+        if result.ok:
+            changed += 1
+        elif result.need_confirm:
+            skipped += 1
+    session.commit()
+    if not changed and not skipped:
+        return redirect(back, "没有需要改动的经历")
+    label = {VIS_PUBLIC: "公开", VIS_PRIVATE: "放进私密文件夹"}.get(value, "设为不公开")
+    msg = f"{changed} 条经历已{label}"
+    if skipped:
+        msg += f"，{skipped} 条私密经历没有改动"
+    return redirect(back, msg)

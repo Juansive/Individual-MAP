@@ -2,7 +2,7 @@
 
 - 数据库快照：启动时、升级数据库前自动做，存到 data/backups/auto/，只保留最近 KEEP_AUTO 份。
   证明文件不会被程序真正删除（只会移到 data/trash/），所以自动快照只备份数据库，又小又快。
-- 完整备份：数据库 + 全部证明文件打成 zip，在“导出与备份”页手动生成。
+- 完整备份：数据库 + 全部证明文件 + 个人主页头像打成 zip，在“导出与备份”页手动生成。
 
 恢复数据库快照：先关掉程序，把快照复制成 data/map.db，再启动。
 """
@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from app.config import BACKUP_DIR, DB_PATH, VAULT_DIR
+from app.config import BACKUP_DIR, DB_PATH, PROFILE_DIR, VAULT_DIR
 
 AUTO_DIR = BACKUP_DIR / "auto"
 KEEP_AUTO = 10
@@ -53,7 +53,7 @@ def auto_backup(reason: str = "startup") -> Optional[Path]:
 
 
 def full_backup() -> Path:
-    """数据库 + 全部证明文件打成一个 zip，存在 data/backups/ 下。"""
+    """数据库 + 全部证明文件 + 头像打成一个 zip，存在 data/backups/ 下。"""
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     zip_path = BACKUP_DIR / f"backup_{datetime.now():%Y%m%d_%H%M%S}.zip"
     with tempfile.TemporaryDirectory() as tmp:
@@ -61,7 +61,8 @@ def full_backup() -> Path:
         snapshot_db(db_copy)
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.write(db_copy, "map.db")
-            for path in VAULT_DIR.rglob("*"):
-                if path.is_file():
-                    zf.write(path, Path("vault") / path.relative_to(VAULT_DIR))
+            for folder, arcname in ((VAULT_DIR, "vault"), (PROFILE_DIR, "profile")):
+                for path in folder.rglob("*"):
+                    if path.is_file():
+                        zf.write(path, Path(arcname) / path.relative_to(folder))
     return zip_path

@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from app import backup
 from app.config import STATIC_DIR, ensure_dirs
 from app.db import init_db
-from app.routes import entries, export, files, graph, inbox, links, private, skills
+from app.routes import entries, export, files, graph, inbox, links, private, site, skills
 
 
 @asynccontextmanager
@@ -20,5 +20,5 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Individual Map", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-for module in (entries, links, files, inbox, private, skills, graph, export):
+for module in (entries, links, files, inbox, private, skills, graph, site, export):
     app.include_router(module.router)

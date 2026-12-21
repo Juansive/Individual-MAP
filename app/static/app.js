@@ -139,3 +139,48 @@ if (privateDrop) {
     form.submit();
   });
 }
+
+// 个人主页的公开内容总览：全选、已选数量、批量设置。勾选里有私密经历时先问一下（第一道保险）
+const batchForm = document.querySelector("form[data-batch-form]");
+if (batchForm) {
+  const boxes = [...batchForm.querySelectorAll("input[name=entry_id]")];
+  const all = batchForm.querySelector("[data-check-all]");
+  const count = batchForm.querySelector("[data-selected-count]");
+  const refresh = () => {
+    const n = boxes.filter((b) => b.checked).length;
+    count.textContent = n ? `已选 ${n} 条` : "未选择";
+    all.checked = n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+  };
+  all.addEventListener("change", () => { boxes.forEach((b) => { b.checked = all.checked; }); refresh(); });
+  boxes.forEach((b) => b.addEventListener("change", refresh));
+  batchForm.addEventListener("submit", (e) => {
+    const picked = boxes.filter((b) => b.checked);
+    if (!picked.length) { e.preventDefault(); alert("先勾选经历"); return; }
+    const value = e.submitter?.value;
+    const privateCount = picked.filter((b) => b.hasAttribute("data-private")).length;
+    let ok = "0";
+    if (privateCount && value !== "private") {
+      const action = value === "public" ? "公开" : "移出私密文件夹";
+      // 点“确定”一起改；点“取消”只改其余的，私密的不动
+      if (confirm(`勾选里有 ${privateCount} 条在私密文件夹里，确定也要${action}吗？\n（点“取消”则只改其余的）`)) ok = "1";
+    }
+    batchForm.querySelector("input[name=confirm]").value = ok;
+  });
+  refresh();
+}
+
+// 选好头像图片后马上预览
+const avatarInput = document.querySelector("[data-avatar-input]");
+if (avatarInput) {
+  avatarInput.addEventListener("change", () => {
+    const file = avatarInput.files[0];
+    if (!file) return;
+    const box = avatarInput.closest(".avatar-box");
+    const img = document.createElement("img");
+    img.className = "avatar";
+    img.alt = "头像预览";
+    img.src = URL.createObjectURL(file);
+    box.querySelector(".avatar").replaceWith(img);
+  });
+}
