@@ -407,3 +407,4 @@ body.dragging-item [data-private-drop] { outline: 2px dashed #a58be6; outline-of
 @media (prefers-color-scheme: dark) {
   .public-hint { color: #7ee2b8; background: #133a2b; }
 }
+.summary-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }

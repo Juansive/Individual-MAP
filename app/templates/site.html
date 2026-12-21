@@ -9,6 +9,10 @@
 
 {# 顶部汇总：网站上会出现什么，还缺什么 #}
 <section class="card site-summary">
+  <div class="summary-actions">
+    <a class="btn primary" href="/site/preview/" target="_blank" rel="noopener">生成并预览网站 ↗</a>
+    <span class="muted small">每次打开预览都会按当前内容重新生成，文件在 data/site/</span>
+  </div>
   <div class="summary-stats">
     <div><b>{{ summary.entries }}</b><span>条经历</span></div>
     <div><b>{{ summary.files }}</b><span>个证明文件</span></div>

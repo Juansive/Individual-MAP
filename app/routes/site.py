@@ -1,18 +1,19 @@
 """个人主页设置：个人资料（会公开显示）+ 公开内容总览（批量设置公开 / 私密）。
 
-以后的网站生成（第 3 步）和发布（第 5 步）也放在这个页面。
+网站生成在 app/sitegen.py；/site/preview/ 每次打开都会重新生成，看到的就是要发布的样子。
+发布（第 5 步）也放在这个页面。
 """
 from datetime import datetime
 from itertools import groupby
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlmodel import Session, select
 from starlette.datastructures import UploadFile
 
-from app import visibility
-from app.config import PROFILE_DIR
+from app import sitegen, visibility
+from app.config import PROFILE_DIR, SITE_DIR
 from app.db import get_session
 from app.models import ENTRY_KINDS, VIS_PRIVATE, VIS_PUBLIC, Entry, Profile, kind_of
 from app.web import redirect, sort_entries, templates
@@ -149,3 +150,19 @@ async def batch_visibility(request: Request, session: Session = Depends(get_sess
     if skipped:
         msg += f"，{skipped} 条私密经历没有改动"
     return redirect(back, msg)
+
+
+@router.get("/site/preview")
+def preview_root():
+    return RedirectResponse("/site/preview/")
+
+
+@router.get("/site/preview/{path:path}")
+def preview(path: str, session: Session = Depends(get_session)):
+    """本地预览生成的网站。打开首页时先重新生成一遍，保证看到的是最新的。"""
+    if path in ("", "index.html"):
+        sitegen.build(session)
+    target = (SITE_DIR / (path or "index.html")).resolve()
+    if not target.is_relative_to(SITE_DIR.resolve()) or not target.is_file():
+        raise HTTPException(404, "网站里没有这个文件")
+    return FileResponse(target, headers={"Cache-Control": "no-store"})

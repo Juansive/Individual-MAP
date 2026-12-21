@@ -1,0 +1,90 @@
+"""个人网站生成：只出现公开的内容、文件改名、转义、覆盖时保留 .git、本地预览。"""
+from sqlmodel import Session, select
+
+from app import config, sitegen
+from app.models import VIS_PRIVATE, VIS_PUBLIC, Attachment
+from tests.conftest import png
+
+
+def build_files() -> dict[str, bytes]:
+    from app.db import engine
+    with Session(engine) as s:
+        return sitegen.render(sitegen.collect(s))
+
+
+def att_id(name: str) -> int:
+    from app.db import engine
+    with Session(engine) as s:
+        return s.exec(select(Attachment).where(Attachment.original_name == name)).one().id
+
+
+def test_only_public_content(client, make_entry):
+    pub = make_entry(kind="project", title="公开项目", description="公开的描述", skills="Python",
+                     files=[("files", ("项目截图.png", png(b"pub"), "image/png")),
+                            ("files", ("内部文档.png", png(b"hid"), "image/png"))])
+    make_entry(kind="project", title="没公开的项目", skills="秘密技能")
+    secret = make_entry(kind="other", title="体检报告", files=[("files", ("体检单.png", png(b"sec"), "image/png"))])
+    client.post(f"/entries/{pub}/visibility", data={"value": VIS_PUBLIC})
+    client.post(f"/files/{att_id('项目截图.png')}/visibility", data={"value": VIS_PUBLIC})
+    client.post(f"/entries/{secret}/visibility", data={"value": VIS_PRIVATE})
+
+    files = build_files()
+    html = files["index.html"].decode()
+    assert "公开项目" in html and "公开的描述" in html and "Python" in html
+    for leaked in ("没公开的项目", "秘密技能", "体检报告", "体检单", "内部文档"):
+        assert leaked not in html
+    # 只复制公开的那个文件，并且改名，不带原来的存放路径
+    copied = [p for p in files if p.startswith("files/")]
+    assert copied == [f"files/f{att_id('项目截图.png')}.png"]
+    assert files[copied[0]] == png(b"pub")
+    assert "vault" not in html and "_私密" not in html
+
+
+def test_profile_avatar_links_and_escaping(client, make_entry):
+    client.post("/site/profile", data={
+        "name": "<b>小明</b>", "headline": "后端方向",
+        "links": "GitHub | https://github.com/demo\n坏 | javascript:alert(1)",
+    }, files={"avatar": ("me.png", png(b"av"), "image/png")})
+    eid = make_entry(kind="award", title="<script>alert(1)</script>")
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+
+    files = build_files()
+    html = files["index.html"].decode()
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+    assert "<b>小明</b>" not in html and "&lt;b&gt;小明" in html
+    assert 'href="https://github.com/demo"' in html and "javascript:" not in html
+    assert files["assets/avatar.png"] == png(b"av")
+    assert "assets/site.css" in files and ".nojekyll" in files
+
+
+def test_featured_section(client, make_entry):
+    star = make_entry(kind="competition", title="建模国一")
+    hidden_star = make_entry(kind="competition", title="没公开的代表作")
+    for eid in (star, hidden_star):
+        client.post(f"/entries/{eid}/feature")
+    client.post(f"/entries/{star}/visibility", data={"value": VIS_PUBLIC})
+    html = build_files()["index.html"].decode()
+    assert 'id="featured"' in html and "建模国一" in html and "没公开的代表作" not in html
+
+
+def test_write_keeps_git_and_removes_stale(client, tmp_path):
+    out = tmp_path / "site"
+    (out / ".git").mkdir(parents=True)
+    (out / ".git" / "HEAD").write_text("ref: refs/heads/main")
+    (out / "files").mkdir()
+    (out / "files" / "old.png").write_bytes(b"old")  # 上次公开、这次取消公开的文件
+    sitegen.write({"index.html": b"<html></html>"}, out)
+    assert (out / ".git" / "HEAD").exists()
+    assert not (out / "files").exists()
+    assert (out / "index.html").read_bytes() == b"<html></html>"
+
+
+def test_preview_route(client, make_entry):
+    eid = make_entry(kind="project", title="预览项目")
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    resp = client.get("/site/preview/")
+    assert resp.status_code == 200 and "预览项目" in resp.text
+    assert (config.SITE_DIR / "index.html").exists()
+    assert client.get("/site/preview/assets/site.css").status_code == 200
+    assert client.get("/site/preview/../map.db").status_code == 404
+    assert client.get("/site/preview/%2e%2e/map.db").status_code == 404

@@ -1,0 +1,115 @@
+{# 个人网站首页（由 app/sitegen.py 渲染成静态文件）。只会拿到公开的内容。 #}
+{% macro entry_card(it, big=false) %}
+{% set e = it.entry %}
+<article class="card entry {{ 'featured' if big }}" style="--kind: {{ it.kind.color }}">
+  <div class="entry-head">
+    <span class="chip kind">{{ it.kind.label }}</span>
+    {% if big %}<span class="chip gold">🏅 代表作</span>{% endif %}
+    <span class="period">{{ e.period_text() }}</span>
+  </div>
+  <h3>{{ e.title }}</h3>
+  {% if e.org or e.role or e.level %}<p class="meta">{{ [e.org, e.role, e.level] | select | join(' · ') }}</p>{% endif %}
+  {% if e.description %}<p class="desc">{{ e.description }}</p>{% endif %}
+  {% if e.highlight_lines() %}
+    <ul class="highlights">{% for h in e.highlight_lines() %}<li>{{ h }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if e.skills %}<div class="chips">{% for s in e.skills %}<span class="chip">{{ s.name }}</span>{% endfor %}</div>{% endif %}
+  {% if it.files %}
+    <div class="proofs">
+      {% for f in it.files %}
+        {% if f.is_image %}
+          <a class="proof-img" href="{{ f.path }}" target="_blank" rel="noopener"><img src="{{ f.path }}" alt="{{ f.name }}" loading="lazy"></a>
+        {% else %}
+          <a class="proof-file" href="{{ f.path }}" target="_blank" rel="noopener">📄 {{ f.name }}</a>
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+</article>
+{% endmacro %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ profile.name or '个人主页' }}{% if profile.headline %} · {{ profile.headline }}{% endif %}</title>
+  {% if profile.headline or profile.bio %}<meta name="description" content="{{ profile.headline or profile.bio[:80] }}">{% endif %}
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="hero">
+    {# 第 4 步会在这里放只读的 3D 星图；没有星图时显示 CSS 画的星空 #}
+    <div class="hero-sky" id="starmap" aria-hidden="true"></div>
+    <div class="hero-inner">
+      {% if avatar %}<img class="avatar" src="{{ avatar }}" alt="{{ profile.name }}的头像">
+      {% elif profile.name %}<div class="avatar placeholder">{{ profile.name[:1] }}</div>{% endif %}
+      <h1>{{ profile.name or '个人主页' }}</h1>
+      {% if profile.headline %}<p class="headline">{{ profile.headline }}</p>{% endif %}
+      {% if links or profile.email %}
+        <div class="links">
+          {% for name, url in links %}<a href="{{ url }}" target="_blank" rel="noopener">{{ name }}</a>{% endfor %}
+          {% if profile.email %}<a href="mailto:{{ profile.email }}">✉ {{ profile.email }}</a>{% endif %}
+        </div>
+      {% endif %}
+      <nav class="jump">
+        {% if profile.bio %}<a href="#about">关于我</a>{% endif %}
+        {% if site.featured %}<a href="#featured">代表作</a>{% endif %}
+        {% if site.sections %}<a href="#experience">经历</a>{% endif %}
+        {% if site.skills %}<a href="#skills">技能</a>{% endif %}
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    {% if profile.bio %}
+    <section id="about">
+      <h2>关于我</h2>
+      <p class="bio">{{ profile.bio }}</p>
+    </section>
+    {% endif %}
+
+    {% if site.featured %}
+    <section id="featured">
+      <h2>🏅 代表作</h2>
+      <div class="grid featured-grid">{% for it in site.featured %}{{ entry_card(it, true) }}{% endfor %}</div>
+    </section>
+    {% endif %}
+
+    {% if site.sections %}
+    <section id="experience">
+      <h2>经历</h2>
+      {# 各类型分组像瀑布流一样排成两栏，条数少的类型不会留下大片空白 #}
+      <div class="groups">
+      {% for kind, items in site.sections %}
+        <div class="group-block">
+          <h3 class="group" style="--kind: {{ kind.color }}">{{ kind.label }}<span>{{ items | length }}</span></h3>
+          {% for it in items %}{{ entry_card(it) }}{% endfor %}
+        </div>
+      {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if site.skills %}
+    <section id="skills">
+      <h2>技能</h2>
+      {% set show_cat = site.skills | length > 1 or site.skills[0][0].label != '未分类' %}
+      {% for cat, names in site.skills %}
+        <div class="skill-group" style="--c: {{ cat.color }}">
+          {% if show_cat %}<h3>{{ cat.label }}</h3>{% endif %}
+          <div class="chips">{% for name, n in names %}<span class="chip skill" title="{{ n }} 段经历用到">{{ name }}{% if n > 1 %}<small>×{{ n }}</small>{% endif %}</span>{% endfor %}</div>
+        </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if not (profile.bio or site.entries) %}
+      <section><p class="empty">这里还什么都没有。</p></section>
+    {% endif %}
+  </main>
+
+  <footer>
+    更新于 {{ site.built_at.strftime('%Y-%m-%d') }} · 由 Individual Map 生成
+  </footer>
+</body>
+</html>

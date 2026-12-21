@@ -14,6 +14,7 @@ VAULT_DIR = DATA_DIR / "vault"      # 证明文件归档目录（普通文件夹
 TRASH_DIR = DATA_DIR / "trash"      # 删除的文件先移到这里，不直接删掉
 BACKUP_DIR = DATA_DIR / "backups"
 PROFILE_DIR = DATA_DIR / "profile"  # 个人主页的头像
+SITE_DIR = DATA_DIR / "site"        # 生成的个人网站（每次生成整个覆盖，不要手改）
 
 HOST = "127.0.0.1"
 PORT = 8765
