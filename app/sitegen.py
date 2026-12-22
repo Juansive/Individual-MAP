@@ -21,9 +21,9 @@ from sqlmodel import Session, select
 
 from app import vault
 from app.config import PROFILE_DIR, SITE_DIR, STATIC_DIR, TEMPLATES_DIR
-from app.levels import MAX_SATELLITES
-from app.models import (ENTRY_KINDS, SKILL_CATEGORIES, VIS_PUBLIC, Entry, EntryLink, KindEvolution, Profile,
-                        kind_of, skill_category)
+from app.levels import MAX_SATELLITES, entry_growth
+from app.models import (ENTRY_KINDS, FEATURED_STYLES, SKILL_CATEGORIES, VIS_PUBLIC, Entry, EntryLink, KindEvolution,
+                        Profile, default_featured_style, kind_of, skill_category)
 
 SITE_TEMPLATES = TEMPLATES_DIR / "site"
 SITE_STATIC = STATIC_DIR / "site"
@@ -34,6 +34,12 @@ GRAPH_ASSETS = {
     "assets/graph.css": STATIC_DIR / "graph.css",
 }
 KEEP = {".git"}  # 重新生成时保留的东西
+# 网站上每种经历类型的英文组名（新设计里组名用超大英文字）
+KIND_EN = {
+    "education": "EDUCATION", "internship": "EXPERIENCE", "project": "PROJECTS", "competition": "COMPETITIONS",
+    "award": "HONORS", "certificate": "CERTIFICATES", "research": "RESEARCH", "campus": "CAMPUS",
+    "volunteer": "VOLUNTEER", "other": "OTHERS",
+}
 
 
 @dataclass
@@ -111,6 +117,53 @@ def collect(session: Session) -> SiteData:
                     built_at=datetime.now())
 
 
+def page_data(data: SiteData) -> dict:
+    """新页面（site.js）要用的全部数据，生成时以 JSON 写进 index.html。只含公开的内容。
+
+    经历按类型分组排好（顺序和 data.sections 一致），编号全站连续，和列表里的编号一致。
+    成长等级 lv 是用完整的经历算的（和星图一致），只是一个 1~5 的数，不会带出不公开的内容。
+    """
+    p = data.profile
+    kinds, entries = [], []
+    for kind_key, (kind, group) in zip(_section_keys(data), data.sections):
+        kinds.append({"key": kind_key, "cn": kind.label, "en": KIND_EN.get(kind_key, "OTHERS"),
+                      "color": kind.color, "count": len(group)})
+        for it in group:
+            e = it.entry
+            style = (e.featured_style or default_featured_style(e.kind)) if e.featured else ""
+            no = len(entries) + 1
+            entries.append({
+                "id": no, "no": f"{no:02d}", "kind": kind_key,
+                "title": e.title, "org": e.org, "role": e.role, "level": e.level,
+                "start": e.start, "end": e.end,
+                "lv": entry_growth(e).level,
+                "fx": style, "fxName": FEATURED_STYLES[style].name if style in FEATURED_STYLES else "",
+                "desc": e.description, "points": e.highlight_lines(),
+                "skills": [s.name for s in e.skills],
+                "files": [{"path": f.path, "name": f.name, "image": f.is_image} for f in it.files],
+            })
+    # 邮箱拆成两半，页面上用脚本拼起来，不让爬虫直接从源码里抓到完整地址
+    local, _, domain = p.email.partition("@")
+    return {
+        "profile": {
+            "name": p.name, "nameEn": p.name_en or p.name, "headlineEn": p.headline_en,
+            "status": p.status_label(), "statusText": p.status_text,
+            "email": [local, domain] if domain else [],
+            "links": [{"name": n, "url": u} for n, u in p.link_items()],
+        },
+        "kinds": kinds,
+        "entries": entries,
+        "year": data.built_at.year,
+        "updated": data.built_at.strftime("%Y-%m-%d"),
+    }
+
+
+def _section_keys(data: SiteData) -> list[str]:
+    """data.sections 每一组对应的类型 key（Kind 本身不带 key）。"""
+    return [it_list[0].entry.kind if it_list[0].entry.kind in ENTRY_KINDS else "other"
+            for _, it_list in data.sections]
+
+
 def graph_data(session: Session, profile: Profile, items: list[SiteEntry]) -> dict:
     """访客模式星图的数据：只有公开经历，去掉一切只该自己看的东西。"""
     from app.routes.graph import build_graph  # 放在这里导入，避免和路由模块循环导入
@@ -159,7 +212,7 @@ def render(data: SiteData) -> dict[str, bytes]:
 
     env = _env()
     html = env.get_template("index.html").render(
-        site=data, profile=profile, avatar=avatar, links=profile.link_items(),
+        site=data, profile=profile, avatar=avatar, links=profile.link_items(), page=page_data(data),
         has_map=any(n["type"] == "entry" for n in data.graph["nodes"]),
     )
     out["index.html"] = html.encode("utf-8")

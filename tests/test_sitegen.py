@@ -120,3 +120,41 @@ def test_visitor_graph_is_sanitized(client, make_entry):
     for path in ("starmap.html", "assets/graph.js", "assets/graph-lib.js", "assets/graph.css"):
         assert path in files
     assert "starmap.html?embed=1" in files["index.html"].decode()
+
+
+def page() -> dict:
+    from app.db import engine
+    with Session(engine) as s:
+        return sitegen.page_data(sitegen.collect(s))
+
+
+def test_page_data_for_new_design(client, make_entry):
+    """新页面用的数据：按类型分组、编号连续、英文组名、只含公开内容，邮箱拆开。"""
+    client.post("/site/profile", data={"name": "张小明", "email": "xm@example.com", "status": "open",
+                                       "status_text": "Seeking an internship", "headline_en": "SE · Year 3"})
+    edu = make_entry(kind="education", title="某大学", start="2024-09", end="now", description="本科在读")
+    p1 = make_entry(kind="project", title="新项目", start="2026-01", skills="Python, FastAPI",
+                    highlights="做了 3 个接口", files=[("files", ("截图.png", png(b"s"), "image/png")),
+                                                       ("files", ("草稿.png", png(b"d"), "image/png"))])
+    p2 = make_entry(kind="project", title="老项目", start="2025-03")
+    make_entry(kind="award", title="没公开的奖")
+    for eid in (edu, p1, p2):
+        client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    client.post(f"/files/{att_id('截图.png')}/visibility", data={"value": VIS_PUBLIC})
+    client.post(f"/entries/{p1}/feature")
+
+    d = page()
+    assert d["profile"]["nameEn"] == "张小明"                      # 没填英文名就用中文名
+    assert (d["profile"]["status"], d["profile"]["statusText"]) == ("OPEN TO WORK", "Seeking an internship")
+    assert d["profile"]["email"] == ["xm", "example.com"]
+    assert [(k["key"], k["en"], k["count"]) for k in d["kinds"]] == [("education", "EDUCATION", 1),
+                                                                     ("project", "PROJECTS", 2)]
+    # 类型顺序 → 组内时间倒序，编号连续
+    assert [(e["no"], e["title"]) for e in d["entries"]] == [("01", "某大学"), ("02", "新项目"), ("03", "老项目")]
+    new = d["entries"][1]
+    assert new["skills"] == ["Python", "FastAPI"] and new["points"] == ["做了 3 个接口"]
+    assert new["fx"] == "spotlight" and new["fxName"] == "聚光灯"
+    assert new["files"] == [{"path": f"files/f{att_id('截图.png')}.png", "name": "截图", "image": True}]
+    assert 1 <= new["lv"] <= 5 and d["entries"][0]["end"] == "now"
+    text = str(d)
+    assert "没公开的奖" not in text and "草稿" not in text and "xm@example.com" not in text
