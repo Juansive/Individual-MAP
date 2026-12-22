@@ -1438,8 +1438,10 @@ function endMotion() {
 const DRIFT_GROUP = 4.5;        // 整组一起飘的幅度（全景下 1 个单位约 1.3 像素）
 const DRIFT_SELF = 1.6;         // 每颗星自己的小浮动
 const DRIFT_SPEED = 1;          // 快慢：1 时一个来回约 10~20 秒
-// 网站访客开了系统的“减少动画”就不飘；自己本地用“低特效”控制
-const CALM = !!VISITOR && matchMedia("(prefers-reduced-motion: reduce)").matches;
+// 网站访客开了系统的“减少动画”就不飘、也没有流星和彩蛋，除非他在首页把 MOTION 切到了 FULL（见 site.js）；
+// 自己本地用“低特效”控制
+function choseFullMotion() { try { return localStorage.getItem("imap.site.motion") === "full"; } catch (err) { return false; } }
+const CALM = !!VISITOR && matchMedia("(prefers-reduced-motion: reduce)").matches && !choseFullMotion();
 
 const drift = { ready: false, flocks: new Map() };  // ready：布局稳定了；flocks：一起飘的组
 
@@ -2059,18 +2061,20 @@ stars.deep.add(makeMilkyWay(), makeFarNebulae());
 stars.sky.add(stars.deep);
 
 // ---------------------------------------------------------------- 背景：流星和稀有彩蛋
-// 流星每 20~40 秒一颗，又小又淡。彩蛋几分钟才出现一种（见 EGGS），轮完一遍才会重复。
+// 流星每 20~40 秒一颗，又小又淡。彩蛋一次只来一种（见 EGGS），轮完一遍才会重复：
+// 打开后不久就来第一个，之后平均一分多钟一个（没有人会一直盯着星图，隔太久就看不到了）。
 // 网址加上 ?eggs（/graph?eggs）会一个接一个地播，方便看效果。
 
 const METEOR_EVERY = [20, 40];      // 秒
-const EGG_EVERY = [120, 300];
+const EGG_FIRST = [12, 25];         // 打开星图后多久来第一个彩蛋
+const EGG_EVERY = [30, 70];         // 上一个播完后，再过多久来下一个
 const EGG_DEMO = new URLSearchParams(location.search).has("eggs");
 const SKY_DIST = 900;               // 离镜头多远：在所有星球后面；这个距离上 1 个单位约 1 像素
 
 stars.events = new THREE.Group();   // 跟着镜头平移，但不跟着天空自转
 const skyEvents = [];               // 正在播放的，每个是 (dt) => 是否还要继续
 const between = ([a, b]) => a + Math.random() * (b - a);
-const skyTimer = { meteor: between([8, 20]), egg: EGG_DEMO ? 4 : between(EGG_EVERY), bag: [], last: null };
+const skyTimer = { meteor: between([8, 20]), egg: EGG_DEMO ? 4 : between(EGG_FIRST), bag: [], last: null };
 
 // 画面上的一点（-1~1）→ 相对镜头的位置。取出现那一刻的视角，之后转动镜头它留在天上原处
 function skyPoint(x, y, dist = SKY_DIST) {
@@ -2644,7 +2648,7 @@ function updateSkyEvents(dt) {
     meteor();
     skyTimer.meteor = between(METEOR_EVERY);
   }
-  if (EGG_DEMO && skyEvents.length) return;  // 演示：等上一个播完
+  if (skyEvents.length) return;  // 等上一个播完再计时，不会两个彩蛋同时出现
   skyTimer.egg -= dt;
   if (skyTimer.egg < 0) {
     // 像从袋子里摸球：全部摸完一遍才放回去，不会老是同一种
