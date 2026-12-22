@@ -45,7 +45,7 @@ def client():
     from app import migrations
     migrations.mark_up_to_date()  # 和真实的第一次运行一样：新建的库直接是最新版本
 
-    with TestClient(app) as c:  # 会触发 lifespan：自动备份 + 建表 + 升级
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:  # 会触发 lifespan：自动备份 + 建表 + 升级
         yield c
     engine.dispose()
 
