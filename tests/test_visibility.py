@@ -156,7 +156,7 @@ def test_add_visibility_migration(client):
     conn.execute("PRAGMA user_version = 1")
     conn.close()
 
-    assert migrations.migrate() == ["add_visibility"]
+    assert migrations.migrate()[0] == "add_visibility"     # 后面追加的升级也会接着跑
     conn = sqlite3.connect(config.DB_PATH)
     assert conn.execute("SELECT visibility FROM entry WHERE title = '老条目'").fetchone() == ("",)
     assert migrations.column_exists(conn, "attachment", "visibility")

@@ -23,7 +23,8 @@ from app import sitegen
 from app.config import SITE_DIR
 from app.models import PublishState, sensitive_word
 
-PROFILE_FIELDS = {"name": "姓名", "headline": "一句话介绍", "bio": "简介", "email": "邮箱", "links": "链接", "avatar": "头像"}
+PROFILE_FIELDS = {"name": "姓名", "headline": "一句话介绍", "bio": "简介", "email": "邮箱", "links": "链接", "avatar": "头像",
+                  "name_en": "英文名", "headline_en": "英文副标题", "status": "状态", "status_text": "英文状态句"}
 GIT_TIMEOUT = 180  # 秒；第一次推送可能要等用户在弹窗里登录
 
 

@@ -53,11 +53,14 @@ def test_real_migrations_upgrade_old_database(client):
     with db() as conn:
         conn.execute('ALTER TABLE entry DROP COLUMN featured')
         conn.execute('ALTER TABLE entry DROP COLUMN featured_style')
+        for column in ("name_en", "headline_en", "status", "status_text"):
+            conn.execute(f'ALTER TABLE profile DROP COLUMN {column}')
     reset_version()
     assert migrations.migrate() == [m.__name__ for m in migrations.MIGRATIONS]
     with db() as conn:
         assert migrations.column_exists(conn, "entry", "featured")
         assert migrations.column_exists(conn, "entry", "featured_style")
+        assert migrations.column_exists(conn, "profile", "status_text")
         assert migrations.schema_version(conn) == len(migrations.MIGRATIONS)
 
 

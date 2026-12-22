@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile
 from app import publish, sitegen, visibility
 from app.config import PROFILE_DIR, SITE_DIR
 from app.db import get_session
-from app.models import ENTRY_KINDS, VIS_PRIVATE, VIS_PUBLIC, Entry, Profile, kind_of
+from app.models import ENTRY_KINDS, PROFILE_STATUSES, VIS_PRIVATE, VIS_PUBLIC, Entry, Profile, kind_of
 from app.web import redirect, sort_entries, templates
 
 router = APIRouter()
@@ -75,6 +75,7 @@ def site_page(request: Request, show: str = "all", session: Session = Depends(ge
         "groups": groups,
         "show": show,
         "show_filters": SHOW_FILTERS,
+        "statuses": PROFILE_STATUSES,
         "public_files": public_files,
         "state": state,
         "site_url": publish.site_url(state.repo_url),
@@ -85,8 +86,10 @@ def site_page(request: Request, show: str = "all", session: Session = Depends(ge
 async def save_profile(request: Request, session: Session = Depends(get_session)):
     form = await request.form()
     profile = get_profile(session)
-    for field in ("name", "headline", "bio", "email", "links"):
+    for field in ("name", "headline", "bio", "email", "links", "name_en", "headline_en", "status_text"):
         setattr(profile, field, str(form.get(field, "")).strip())
+    status = str(form.get("status", ""))
+    profile.status = status if status in PROFILE_STATUSES else ""
 
     msg = "个人资料已保存"
     upload = form.get("avatar")

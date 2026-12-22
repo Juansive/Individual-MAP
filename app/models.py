@@ -223,6 +223,14 @@ class Attachment(SQLModel, table=True):
         return self.original_name.rsplit(".", 1)[-1].upper() if "." in self.original_name else "FILE"
 
 
+# 个人网站首屏的状态标签：key → (设置页里的说明, 网站上显示的英文)。空字符串表示不显示
+PROFILE_STATUSES: dict[str, tuple[str, str]] = {
+    "open": ("正在找工作 / 实习", "OPEN TO WORK"),
+    "employed": ("在职", "EMPLOYED"),
+    "studying": ("在读", "STUDYING"),
+}
+
+
 class Profile(SQLModel, table=True):
     """个人主页的资料，全部会公开显示在个人网站上。只有一行（id=1）；新表由 create_all 自动建。"""
     id: Optional[int] = Field(default=1, primary_key=True)
@@ -232,7 +240,16 @@ class Profile(SQLModel, table=True):
     email: str = ""
     links: str = ""      # 一行一个：名称 | 网址
     avatar: str = ""     # 头像文件名（在 data/profile/ 里），空表示没有头像
+    # 网站首屏用的英文（2026-12 新设计）
+    name_en: str = ""      # 英文名，首屏的大字，比如 XIAOMING ZHANG；不填就用中文名
+    headline_en: str = ""  # 英文副标题，写在名字上方，比如 SOFTWARE ENGINEERING · YEAR 3
+    status: str = ""       # 状态标签，PROFILE_STATUSES 的 key；空表示不显示
+    status_text: str = ""  # 英文状态句，跟在状态标签后面逐字打出来，比如 Seeking a 2027 summer backend internship
     updated_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+    def status_label(self) -> str:
+        """网站上显示的状态标签（英文），没选就是空。"""
+        return PROFILE_STATUSES[self.status][1] if self.status in PROFILE_STATUSES else ""
 
     def link_items(self) -> list[tuple[str, str]]:
         """把 links 解析成 [(名称, 网址)]。网址没写 http 的自动补上 https://；其他协议（比如 javascript:）直接丢掉。"""

@@ -35,6 +35,22 @@ def test_save_profile_and_links(client):
     assert "张小明" in page and "还没填姓名" not in page
 
 
+def test_save_english_fields(client):
+    client.post("/site/profile", data={
+        "name": "张小明", "name_en": " Xiaoming Zhang ", "headline_en": "Software Engineering · Year 3",
+        "status": "open", "status_text": "Seeking a 2027 summer backend internship",
+    })
+    p = profile()
+    assert (p.name_en, p.headline_en, p.status, p.status_text) == (
+        "Xiaoming Zhang", "Software Engineering · Year 3", "open", "Seeking a 2027 summer backend internship")
+    assert p.status_label() == "OPEN TO WORK"
+    page = client.get("/site").text
+    assert 'value="Xiaoming Zhang"' in page and '<option value="open" selected>' in page
+    # 不认识的状态存成空（不显示）
+    client.post("/site/profile", data={"name": "张小明", "status": "<script>"})
+    assert profile().status == "" and profile().status_label() == ""
+
+
 def test_avatar_upload_replace_remove(client):
     client.post("/site/profile", data={"name": "A"}, files={"avatar": ("me.png", png(b"1"), "image/png")})
     first = profile().avatar
