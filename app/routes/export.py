@@ -77,13 +77,17 @@ def export_backup():
 
 @router.post("/vault/organize")
 def organize_vault(session: Session = Depends(get_session)):
-    """把全部证明文件按现在的命名规则重新整理一遍。"""
-    moved, missing = vault.organize_all(session)
+    """把全部证明文件按现在的命名规则重新整理一遍，位置对不上的按内容找回。"""
+    moved, found, missing = vault.organize_all(session)
     session.commit()
     vault.prune_empty_dirs()
-    msg = f"整理完成：移动了 {moved} 个文件" if moved else "所有文件都已经整理好了"
+    done = ([f"找回了 {found} 个文件"] if found else []) + ([f"移动了 {moved} 个文件"] if moved else [])
+    if done:
+        msg = "整理完成：" + "，".join(done)
+    else:
+        msg = "其余文件都已经整理好了" if missing else "所有文件都已经整理好了"
     if missing:
-        msg += f"；有 {missing} 个文件在归档目录里找不到（可能被手动移动或删除了）"
+        msg += f"；有 {missing} 个文件在归档和回收文件夹里都找不到（可能被手动删除了）"
     return redirect("/export", msg)
 
 

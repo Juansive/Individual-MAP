@@ -9,6 +9,7 @@ from sqlmodel import Session, func, select
 
 from app import vault
 from app.completeness import check_entry
+from app.dates import read_month
 from app.db import get_session
 from app.models import (ENTRY_KINDS, FEATURED_MAX, FEATURED_STYLES, VIS_PRIVATE, Attachment, Entry, Skill,
                         default_featured_style)
@@ -48,18 +49,20 @@ def matches(entry: Entry, query: str) -> bool:
     return all(word in haystack for word in query.lower().split())
 
 
-def apply_form(entry: Entry, form) -> None:
-    """把编辑表单的字段写进条目。"""
+def apply_form(entry: Entry, form) -> list[str]:
+    """把编辑表单的字段写进条目，返回要提示用户的问题（比如看不懂的时间）。"""
+    problems: list[str] = []
     entry.kind = form.get("kind") if form.get("kind") in ENTRY_KINDS else "other"
     entry.title = form.get("title", "").strip() or "未命名条目"
     entry.org = form.get("org", "").strip()
     entry.role = form.get("role", "").strip()
     entry.level = form.get("level", "").strip()
-    entry.start = form.get("start", "")
-    entry.end = "now" if form.get("ongoing") else form.get("end", "")
+    entry.start = read_month(form.get("start", ""), entry.start, problems)
+    entry.end = "now" if form.get("ongoing") or form.get("end") == "now" else read_month(form.get("end", ""), entry.end, problems)
     entry.description = form.get("description", "").strip()
     entry.highlights = form.get("highlights", "").strip()
     entry.updated_at = datetime.now()
+    return problems
 
 
 @router.get("/")
@@ -107,17 +110,18 @@ async def quick_add(request: Request, session: Session = Depends(get_session)):
     """快速记录：只要标题，其余都可以以后再补。"""
     form = await request.form()
     kind = form.get("kind")
+    problems: list[str] = []
     entry = Entry(
         kind=kind if kind in ENTRY_KINDS else "other",
         title=form.get("title", "").strip() or "未命名条目",
-        start=form.get("start", ""),
+        start=read_month(form.get("start", ""), "", problems),
         description=form.get("note", "").strip(),
     )
     session.add(entry)
     session.flush()  # 先拿到 entry.id，文件归档要用
     file_msg = await save_form_files(session, form, entry)
     session.commit()
-    return redirect("/", f"已记录「{entry.title}」" + (f"，{file_msg}" if file_msg else ""))
+    return redirect("/", "，".join([f"已记录「{entry.title}」", *problems] + ([file_msg] if file_msg else [])))
 
 
 @router.get("/entries/new")
@@ -134,13 +138,13 @@ def new_form(request: Request, session: Session = Depends(get_session)):
 async def create(request: Request, session: Session = Depends(get_session)):
     form = await request.form()
     entry = Entry(title="")
-    apply_form(entry, form)
+    problems = apply_form(entry, form)
     set_skills(session, entry, parse_skill_names(form.get("skills", "")))
     session.add(entry)
     session.flush()
     file_msg = await save_form_files(session, form, entry)
     session.commit()
-    return redirect("/", f"已保存「{entry.title}」" + (f"，{file_msg}" if file_msg else ""))
+    return redirect("/", "，".join([f"已保存「{entry.title}」", *problems] + ([file_msg] if file_msg else [])))
 
 
 @router.get("/entries/{entry_id}")
@@ -169,14 +173,14 @@ def edit_form(request: Request, entry_id: int, session: Session = Depends(get_se
 async def update(request: Request, entry_id: int, session: Session = Depends(get_session)):
     entry = get_or_404(session, Entry, entry_id)
     form = await request.form()
-    apply_form(entry, form)
+    problems = apply_form(entry, form)
     set_skills(session, entry, parse_skill_names(form.get("skills", "")))
     # 标题、时间、类型改了，已有的证明文件跟着移动、改名
     moved = sum(vault.organize(att) for att in entry.attachments)
     file_msg = await save_form_files(session, form, entry)
     session.commit()
     vault.prune_empty_dirs()
-    parts = [f"已保存「{entry.title}」"] + ([f"{moved} 个文件已按新信息重新整理"] if moved else []) + ([file_msg] if file_msg else [])
+    parts = [f"已保存「{entry.title}」", *problems] + ([f"{moved} 个文件已按新信息重新整理"] if moved else []) + ([file_msg] if file_msg else [])
     return redirect("/", "，".join(parts))
 
 

@@ -5,23 +5,58 @@
     vault/_待归类/扫描件001.pdf
     vault/_私密/身份证正面.jpg      （私密、且没归到条目的文件）
 同一个文件（内容相同）只存一份；删除时移到 data/trash/，不直接删掉。
+
+文件和数据库要一起成功或一起失败：移动、新存的文件先记在会话里（_log_move），
+数据库提交成功就清掉记录；没提交成功，db.get_session 会调用 undo_moves() 把文件放回原处。
 """
 import hashlib
 import mimetypes
 import re
-import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from sqlalchemy import event
+from sqlalchemy.orm import object_session
 from sqlmodel import Session, select
 
 from app.config import TRASH_DIR, VAULT_DIR
+from app.dates import parse_month, year_of
 from app.models import VIS_DEFAULT, VIS_PRIVATE, VIS_PUBLIC, Attachment, Entry, kind_of
 
 INBOX_FOLDER = "_待归类"
 PRIVATE_FOLDER = "_私密"
-_INVALID = re.compile(r'[\\/:*?"<>|\s]+')
+_INVALID = re.compile(r'[\\/:*?"<>|\s\x00-\x1f]+')
+_EXT = re.compile(r"\.[a-z0-9]{1,10}")
+
+
+# ---------- 文件和数据库保持一致 ----------
+
+def _log_move(session: Optional[Session], src: Optional[Path], dest: Path) -> None:
+    """记下一次文件改动：从 src 移到 dest；src 为 None 表示 dest 是新存的文件。"""
+    if session is not None:
+        session.info.setdefault("file_moves", []).append((src, dest))
+
+
+@event.listens_for(Session, "after_commit")
+def _forget_moves(session: Session) -> None:
+    session.info.pop("file_moves", None)
+
+
+def undo_moves(session: Session) -> None:
+    """数据库没提交成功：倒着把文件放回原处，新存的删掉。已经提交的不受影响。"""
+    for src, dest in reversed(session.info.pop("file_moves", [])):
+        try:
+            if src is None:
+                dest.unlink(missing_ok=True)
+            elif dest.exists():
+                src.parent.mkdir(parents=True, exist_ok=True)
+                dest.rename(src)
+        except OSError:
+            pass  # 放不回去的，之后“整理全部文件”能按内容找回
+
+
+# ---------- 命名 ----------
 
 
 def safe_name(text: str, max_len: int = 40) -> str:
@@ -34,17 +69,19 @@ def folder_for(entry: Optional[Entry], private: bool = False) -> Path:
     """文件应该放的文件夹。挂在条目下的私密文件留在条目的文件夹里，只有没归类的才放进 _私密。"""
     if entry is None:
         return Path(PRIVATE_FOLDER if private else INBOX_FOLDER)
-    year = entry.start[:4] if entry.start else "未注明年份"
-    return Path(year) / safe_name(kind_of(entry.kind).label)
+    return Path(str(year_of(entry.start) or "未注明年份")) / safe_name(kind_of(entry.kind).label)
 
 
 def name_for(entry: Optional[Entry], original_name: str) -> str:
     original = Path(original_name)
-    ext = original.suffix.lower()
+    stem, ext = original.stem, original.suffix.lower()
+    if not _EXT.fullmatch(ext):  # 不像扩展名（太长、有特殊字符）：当成名字的一部分，免得存不进去
+        stem, ext = original.name.replace(".", "_"), ""
     if entry is None:
-        return safe_name(original.stem, 60) + ext
-    prefix = f"{entry.start}_" if entry.start else ""
-    return f"{prefix}{safe_name(entry.title)}_{safe_name(original.stem, 20)}{ext}"
+        return safe_name(stem, 60) + ext
+    month = parse_month(entry.start)
+    prefix = f"{month}_" if month else ""
+    return f"{prefix}{safe_name(entry.title)}_{safe_name(stem, 20)}{ext}"
 
 
 def unique_path(folder: Path, name: str) -> Path:
@@ -87,12 +124,15 @@ def save_upload(session: Session, data: bytes, original_name: str,
     )
     session.add(att)
     session.flush()  # 先确认数据库能写入，再落盘，避免留下没有记录的孤儿文件
+    _log_move(session, None, path)
     path.write_bytes(data)
     return att, True
 
 
 def assign(att: Attachment, entry: Optional[Entry]) -> None:
-    """把文件归到某个条目（entry 为 None 则放回待归类，私密文件放回私密文件夹），同时移动到对应文件夹。"""
+    """把文件归到某个条目（entry 为 None 则放回待归类，私密文件放回私密文件夹），同时移动到对应文件夹。
+
+    文件正被别的程序打开、移不动时就留在原处，位置照实记着，之后“整理全部文件”会再移。"""
     # 私密经历下的文件本来就按私密处理：离开那条经历后仍然私密，要公开还得再确认
     if att.entry is not None and att.entry.visibility == VIS_PRIVATE and (entry is None or entry.id != att.entry_id):
         att.visibility = VIS_PRIVATE
@@ -103,9 +143,15 @@ def assign(att: Attachment, entry: Optional[Entry]) -> None:
     folder = VAULT_DIR / folder_for(entry, att.visibility == VIS_PRIVATE)
     folder.mkdir(parents=True, exist_ok=True)
     dest = unique_path(folder, name_for(entry, att.original_name))
+    moved = True
     if src.exists():
-        shutil.move(src, dest)
-    att.stored_path = dest.relative_to(VAULT_DIR).as_posix()
+        try:
+            src.rename(dest)
+            _log_move(object_session(att), src, dest)
+        except PermissionError:
+            moved = False
+    if moved:
+        att.stored_path = dest.relative_to(VAULT_DIR).as_posix()
     att.entry_id = entry.id if entry else None
 
 
@@ -127,19 +173,58 @@ def organize(att: Attachment) -> bool:
     """文件位置和条目信息对不上（比如改了标题或时间）就移过去；返回是否移动了。"""
     if is_organized(att):
         return False
+    before = att.stored_path
     assign(att, att.entry)
-    return True
+    return att.stored_path != before
 
 
-def organize_all(session: Session) -> tuple[int, int]:
-    """整理全部文件，返回 (移动了几个, 有几个文件在磁盘上找不到)。"""
-    moved = missing = 0
-    for att in session.exec(select(Attachment)).all():
-        if not file_path(att).exists():
-            missing += 1
-        elif organize(att):
-            moved += 1
-    return moved, missing
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def find_lost(session: Session) -> tuple[int, set[int]]:
+    """数据库记的位置和实际文件对不上时（比如恢复了旧快照、手动改过名），按内容找回。
+
+    返回 (找回几个, 找不到的附件 id)。归档文件夹里没有的，再到回收文件夹里找。
+    内容被用户改过、但还在原位置的文件不算丢。
+    """
+    atts = session.exec(select(Attachment)).all()
+    on_disk: dict[str, list[Path]] = {}
+    for path in VAULT_DIR.rglob("*"):
+        if path.is_file():
+            on_disk.setdefault(_digest(path), []).append(path)
+    owned = {p for att in atts for p in on_disk.get(att.sha256, [])}  # 内容已经认出主人的文件
+
+    found, missing, trashed = 0, set(), None
+    for att in atts:
+        path, same = file_path(att), on_disk.get(att.sha256, [])
+        if path in same or (not same and path.is_file() and path not in owned):
+            continue
+        if same:
+            att.stored_path = same[0].relative_to(VAULT_DIR).as_posix()
+            found += 1
+            continue
+        if trashed is None:
+            trashed = {_digest(p): p for p in TRASH_DIR.rglob("*") if p.is_file()}
+        src = trashed.get(att.sha256)
+        if src is None:
+            missing.add(att.id)
+            continue
+        folder = VAULT_DIR / folder_for(att.entry, att.visibility == VIS_PRIVATE)
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = unique_path(folder, name_for(att.entry, att.original_name))
+        src.rename(dest)
+        _log_move(session, src, dest)
+        att.stored_path = dest.relative_to(VAULT_DIR).as_posix()
+        found += 1
+    return found, missing
+
+
+def organize_all(session: Session) -> tuple[int, int, int]:
+    """整理全部文件，返回 (移动了几个, 按内容找回几个, 有几个找不到)。"""
+    found, missing = find_lost(session)
+    moved = sum(organize(att) for att in session.exec(select(Attachment)).all() if att.id not in missing)
+    return moved, found, len(missing)
 
 
 def prune_empty_dirs() -> None:
@@ -154,5 +239,7 @@ def trash(session: Session, att: Attachment) -> None:
     src = file_path(att)
     if src.exists():
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        shutil.move(src, unique_path(TRASH_DIR, f"{stamp}_{src.name}"))
+        dest = unique_path(TRASH_DIR, f"{stamp}_{src.name}")
+        src.rename(dest)
+        _log_move(session, src, dest)
     session.delete(att)

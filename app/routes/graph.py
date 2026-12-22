@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlmodel import Session, select
 
 from app.completeness import check_entry
+from app.dates import year_of
 from app.db import get_session
 from app.levels import (BLACK_HOLE_PITY, EVOLUTION_PATHS, FORK_LEVEL, STAR_SKILL_MIN, black_hole_chance,
                         entry_growth, kind_growth, level_tables, path_weights, roll_path, satellites)
@@ -96,7 +97,7 @@ def build_graph(entries: list[Entry], entry_links: list[EntryLink], paths: dict[
             "size": 3 + richness(e) * 0.6,
             "kindLabel": kind.label,
             "period": e.period_text(),
-            "year": int(e.start[:4]) if e.start else None,
+            "year": year_of(e.start),
             "org": e.org,
             "role": e.role,
             "level": e.level,

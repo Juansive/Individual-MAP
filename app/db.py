@@ -1,7 +1,7 @@
 from sqlalchemy import inspect
 from sqlmodel import Session, SQLModel, create_engine
 
-from app import migrations, models  # noqa: F401  导入 models 后表定义才会注册到 metadata
+from app import migrations, models, vault  # noqa: F401  导入 models 后表定义才会注册到 metadata
 from app.config import DB_PATH
 
 engine = create_engine(f"sqlite:///{DB_PATH}", connect_args={"check_same_thread": False})
@@ -19,6 +19,9 @@ def init_db() -> None:
 
 
 def get_session():
-    """FastAPI 依赖：每个请求一个数据库会话。"""
+    """FastAPI 依赖：每个请求一个数据库会话。没提交成功就结束的（比如中途出错），移动过的文件放回原处。"""
     with Session(engine, expire_on_commit=False) as session:
-        yield session
+        try:
+            yield session
+        finally:
+            vault.undo_moves(session)

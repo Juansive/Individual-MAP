@@ -23,6 +23,7 @@ from sqlmodel import Session, select
 
 from app import clean, vault
 from app.config import PROFILE_DIR, SITE_DIR, STATIC_DIR, TEMPLATES_DIR
+from app.dates import year_of
 from app.levels import MAX_SATELLITES, entry_growth
 from app.models import (ENTRY_KINDS, FEATURED_STYLES, SKILL_CATEGORIES, VIS_PUBLIC, Entry, EntryLink, KindEvolution,
                         Profile, default_featured_style, kind_of, skill_category)
@@ -158,7 +159,7 @@ def page_data(data: SiteData) -> dict:
              for l in data.graph["links"] if l["type"] == "relation"]
     for e in entries:
         e["rel"] = _related(e, entries, links)
-    starts = {int(e["start"][:4]) for e in entries if e["start"][:4].isdigit()}
+    starts = {y for e in entries if (y := year_of(e["start"]))}
     # 邮箱拆成两半，页面上用脚本拼起来，不让爬虫直接从源码里抓到完整地址
     local, _, domain = p.email.partition("@")
     return {

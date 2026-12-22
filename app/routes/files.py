@@ -20,7 +20,7 @@ def view_file(att_id: int, session: Session = Depends(get_session)):
     att = get_or_404(session, Attachment, att_id)
     path = vault.file_path(att)
     if not path.exists():
-        raise HTTPException(404, "文件不在归档目录里了，可能被手动移动或删除")
+        raise HTTPException(404, "文件不在原来的位置了。到「导出与备份」点「整理全部文件」，可以按内容找回")
     return FileResponse(path, media_type=att.mime, filename=att.original_name,
                         content_disposition_type="inline")
 

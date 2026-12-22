@@ -3189,7 +3189,10 @@ controls.addEventListener("end", scheduleRotate);
 let graphData = { nodes: [], links: [] };
 const nodeById = new Map();
 
-fetch(VISITOR ? VISITOR.data : "/api/graph").then((r) => r.json()).then((data) => {
+fetch(VISITOR ? VISITOR.data : "/api/graph").then((r) => {
+  if (!r.ok) throw new Error(`读取星图数据失败（${r.status}）`);
+  return r.json();
+}).then((data) => {
   data.nodes.forEach((n) => {
     n.neighbors = [];
     n.links = [];
@@ -3263,6 +3266,12 @@ fetch(VISITOR ? VISITOR.data : "/api/graph").then((r) => r.json()).then((data) =
   if (celebrations.ups.length || celebrations.newlyLit.length || celebrations.newPaths.length) {
     setTimeout(() => celebrate(celebrations), INTRO_STEP * 4 + 900);
   }
+}).catch((err) => {
+  // 数据读不出来时说清楚，不要只剩一片星空
+  console.error(err);
+  const box = document.getElementById("empty");
+  box.innerHTML = '<p class="empty-title">星图没能打开</p><p>数据没有读取成功，刷新页面再试一次。</p>';
+  box.hidden = false;
 });
 
 // 图例：显示/隐藏某个类型
