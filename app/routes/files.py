@@ -9,7 +9,7 @@ from sqlmodel import Session
 
 from app import vault
 from app.db import get_session
-from app.models import Attachment, Entry
+from app.models import VIS_PRIVATE, Attachment, Entry
 from app.web import back_to, get_or_404, redirect, save_form_files
 
 router = APIRouter()
@@ -41,7 +41,11 @@ async def assign(request: Request, att_id: int, session: Session = Depends(get_s
     entry = get_or_404(session, Entry, int(form["entry_id"])) if form.get("entry_id") else None
     vault.assign(att, entry)
     session.commit()
-    msg = f"「{att.original_name}」已归到「{entry.title}」" if entry else f"「{att.original_name}」已放回待归类"
+    private = att.visibility == VIS_PRIVATE
+    if entry:
+        msg = f"「{att.original_name}」已归到「{entry.title}」" + ("，仍是私密" if private else "")
+    else:
+        msg = f"「{att.original_name}」已放回{'私密文件夹' if private else '待归类'}"
     return redirect(back_to(form), msg)
 
 

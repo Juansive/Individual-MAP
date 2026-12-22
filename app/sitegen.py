@@ -2,7 +2,8 @@
 
 流程：collect() 从数据库挑出能公开的内容 → render() 生成 {相对路径: 文件内容} → write() 写到 data/site/。
 只会用到：个人资料、visibility 为公开的经历、公开经历下公开的证明文件，以及这些经历的技能。
-私密的、不公开的东西一概不碰；证明文件在网站里改名成 files/f<编号>.<扩展名>，不带原来的存放路径。
+私密的、不公开的东西一概不碰；证明文件在网站里改名成 files/f<编号>.<扩展名>，显示成“证明 1”“证明 2”，
+不带原文件名和存放路径；图片（包括头像）里的定位、拍摄时间等附带信息会先去掉（app/clean.py）。
 
 星图访客模式：starmap.html（只读星图，首页用 iframe 嵌进去）+ data/graph.json（只含公开经历）。
 graph.json 由星图接口的 build_graph() 生成后再“消毒”：去掉本地链接、待完善、升级提示，
@@ -20,7 +21,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlmodel import Session, select
 
-from app import vault
+from app import clean, vault
 from app.config import PROFILE_DIR, SITE_DIR, STATIC_DIR, TEMPLATES_DIR
 from app.levels import MAX_SATELLITES, entry_growth
 from app.models import (ENTRY_KINDS, FEATURED_STYLES, SKILL_CATEGORIES, VIS_PUBLIC, Entry, EntryLink, KindEvolution,
@@ -50,9 +51,11 @@ KIND_EN = {
 class SiteFile:
     """网站里的一个证明文件。"""
     path: str        # 网站里的相对路径，比如 files/f12.png
-    name: str        # 显示的名字（原文件名去掉扩展名）
+    name: str        # 网站上显示的名字：证明 1、证明 2……（原文件名里可能有学号、手机号，不公开）
     is_image: bool
     source: Path     # 本地真实文件
+    original: str    # 原文件名，只在本地的发布清单上用
+    sha256: str
 
 
 @dataclass
@@ -90,8 +93,11 @@ def collect(session: Session) -> SiteData:
             src = vault.file_path(att)
             if att.visibility != VIS_PUBLIC or not src.exists():
                 continue
-            files.append(SiteFile(f"files/f{att.id}{src.suffix.lower()}", Path(att.original_name).stem,
-                                  att.is_image, src))
+            ext = src.suffix.lower()
+            if not re.fullmatch(r"\.[a-z0-9]{1,5}", ext):
+                ext = ""  # 不像扩展名（比如“某某.13800000000”），也不带出去
+            files.append(SiteFile(f"files/f{att.id}{ext}", f"证明 {len(files) + 1}", att.is_image, src,
+                                  att.original_name, att.sha256))
         items.append(SiteEntry(e, files))
 
     order = list(ENTRY_KINDS)
@@ -265,7 +271,7 @@ def render(data: SiteData) -> dict[str, bytes]:
     out: dict[str, bytes] = {}
     if profile.avatar and (PROFILE_DIR / profile.avatar).exists():
         avatar = "assets/avatar" + Path(profile.avatar).suffix.lower()
-        out[avatar] = (PROFILE_DIR / profile.avatar).read_bytes()
+        out[avatar] = clean.clean((PROFILE_DIR / profile.avatar).read_bytes())[0]
 
     env = _env()
     html = env.get_template("index.html").render(
@@ -285,7 +291,7 @@ def render(data: SiteData) -> dict[str, bytes]:
             out["assets/" + path.relative_to(SITE_STATIC).as_posix()] = path.read_bytes()
     for it in data.entries:
         for f in it.files:
-            out[f.path] = f.source.read_bytes()
+            out[f.path] = clean.clean(f.source.read_bytes(), f.source.suffix)[0]
     out[".nojekyll"] = b""  # 告诉 GitHub Pages 原样发布，不要用 Jekyll 处理
     return out
 

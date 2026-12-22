@@ -34,7 +34,7 @@ def test_only_public_content(client, make_entry):
     files = build_files()
     html = files["index.html"].decode()
     assert "公开项目" in html and "公开的描述" in html and "Python" in html
-    for leaked in ("没公开的项目", "秘密技能", "体检报告", "体检单", "内部文档"):
+    for leaked in ("没公开的项目", "秘密技能", "体检报告", "体检单", "内部文档", "项目截图"):
         assert leaked not in html
     # 只复制公开的那个文件，并且改名，不带原来的存放路径
     copied = [p for p in files if p.startswith("files/")]
@@ -118,7 +118,7 @@ def test_visitor_graph_is_sanitized(client, make_entry):
     node = nodes[f"entry:{pub}"]
     assert "url" not in node and "visibility" not in node
     assert node["issues"] == [] and node["nextSteps"] == [] and node["files"] == 1
-    assert "内部设计稿" not in raw
+    assert "内部设计稿" not in raw and "公开截图" not in raw and "证明 1" in raw  # 公开文件也不带原文件名
     assert all("url" not in n for n in graph["nodes"]) and "/entries/" not in raw
     assert all(n.get("nextSteps", []) == [] for n in graph["nodes"])
     # 星图页面和它要用的文件都在
@@ -159,7 +159,7 @@ def test_page_data_for_new_design(client, make_entry):
     new = d["entries"][1]
     assert new["skills"] == ["Python", "FastAPI"] and new["points"] == ["做了 3 个接口"]
     assert new["fx"] == "spotlight" and new["fxName"] == "聚光灯"
-    assert new["files"] == [{"path": f"files/f{att_id('截图.png')}.png", "name": "截图", "image": True}]
+    assert new["files"] == [{"path": f"files/f{att_id('截图.png')}.png", "name": "证明 1", "image": True}]
     assert 1 <= new["lv"] <= 5 and d["entries"][0]["end"] == "now"
     assert [e["date"] for e in d["entries"]] == ["2024.09 — NOW", "2026.01", "2025.03"]
     assert d["stats"] == {"years": 3, "since": 2024, "skills": 2, "featured": 1}

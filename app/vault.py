@@ -93,6 +93,9 @@ def save_upload(session: Session, data: bytes, original_name: str,
 
 def assign(att: Attachment, entry: Optional[Entry]) -> None:
     """把文件归到某个条目（entry 为 None 则放回待归类，私密文件放回私密文件夹），同时移动到对应文件夹。"""
+    # 私密经历下的文件本来就按私密处理：离开那条经历后仍然私密，要公开还得再确认
+    if att.entry is not None and att.entry.visibility == VIS_PRIVATE and (entry is None or entry.id != att.entry_id):
+        att.visibility = VIS_PRIVATE
     # 公开的文件要求所属经历也公开：换到没公开的经历（或放回待归类）就取消公开
     if att.visibility == VIS_PUBLIC and (entry is None or entry.visibility != VIS_PUBLIC):
         att.visibility = VIS_DEFAULT

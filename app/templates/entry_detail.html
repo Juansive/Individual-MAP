@@ -23,7 +23,7 @@
         {% endif %}
       </form>
       <a class="btn primary" href="{{ here }}/edit">编辑</a>
-      <form method="post" action="{{ here }}/delete" data-confirm="删除「{{ entry.title }}」？它的证明文件会放回待归类，不会被删除。">
+      <form method="post" action="{{ here }}/delete" data-confirm="删除「{{ entry.title }}」？它的证明文件不会被删除，会放回待归类（私密的放进私密文件夹）。">
         <button class="btn ghost danger">删除</button>
       </form>
     </div>

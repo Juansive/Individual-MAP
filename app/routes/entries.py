@@ -10,7 +10,7 @@ from sqlmodel import Session, func, select
 from app import vault
 from app.completeness import check_entry
 from app.db import get_session
-from app.models import (ENTRY_KINDS, FEATURED_MAX, FEATURED_STYLES, Attachment, Entry, Skill,
+from app.models import (ENTRY_KINDS, FEATURED_MAX, FEATURED_STYLES, VIS_PRIVATE, Attachment, Entry, Skill,
                         default_featured_style)
 from app.routes.links import LINK_CHOICES, delete_links_of, links_of
 from app.web import back_to, get_or_404, inbox_files_query, redirect, save_form_files, sort_entries, templates
@@ -221,16 +221,19 @@ async def set_featured_style(request: Request, entry_id: int, session: Session =
 
 @router.post("/entries/{entry_id}/delete")
 def delete(entry_id: int, session: Session = Depends(get_session)):
-    """删除条目。它的证明文件不会删，而是放回“待归类”。"""
+    """删除条目。它的证明文件不会删，而是放回“待归类”；私密的放进私密文件夹。"""
     entry = get_or_404(session, Entry, entry_id)
     title = entry.title
-    moved = len(entry.attachments)
-    for att in list(entry.attachments):
+    files = list(entry.attachments)
+    for att in files:
         vault.assign(att, None)
+    locked = sum(att.visibility == VIS_PRIVATE for att in files)
+    moved = len(files) - locked
     entry.skills = []
     delete_links_of(session, entry_id)
     session.delete(entry)
     session.commit()
     vault.prune_empty_dirs()
     msg = f"已删除「{title}」" + (f"，{moved} 个文件已放回待归类" if moved else "")
+    msg += f"，{locked} 个私密文件已放进私密文件夹" if locked else ""
     return redirect("/", msg)

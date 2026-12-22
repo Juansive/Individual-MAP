@@ -1,8 +1,9 @@
 """一键发布个人网站到 GitHub Pages（或任何 git 仓库）。
 
 流程：
-1. diff()：和上次发布时的内容比较，列出这次新公开 / 撤下的经历和文件、改过的个人资料。
-   文件名或标题像身份证、合同这类的标红（第二道保险），发布页上必须逐条勾选确认。
+1. diff()：和上次发布时的内容比较，列出这次新公开 / 改过 / 撤下的经历和文件、改过的个人资料。
+   会公开的文字和原文件名里有身份证、合同这类词，或者像手机号、身份证号的标红；
+   去不掉附带信息的文件也标红（第二道保险），发布页上必须逐条勾选确认。
 2. publish()：生成网站到 data/site/ → 在那里用 git 提交 → 推送到用户填的仓库。
    推送前先拉取远端分支并 `git reset --soft` 到它上面，在远端历史后面接着提交，不需要强制推送，
    远端原有的提交（比如 GitHub 建仓库时自动生成的 README）也不会丢。
@@ -19,12 +20,17 @@ from pathlib import Path
 
 from sqlmodel import Session
 
-from app import sitegen
-from app.config import SITE_DIR
-from app.models import PublishState, sensitive_word
+from app import clean, sitegen
+from app.config import PROFILE_DIR, SITE_DIR
+from app.models import (FEATURED_STYLES, Entry, PublishState, default_featured_style, kind_of,
+                        sensitive_word)
 
 PROFILE_FIELDS = {"name": "姓名", "headline": "一句话介绍", "bio": "简介", "email": "邮箱", "links": "链接", "avatar": "头像",
                   "name_en": "英文名", "headline_en": "英文副标题", "status": "状态", "status_text": "英文状态句"}
+ENTRY_FIELDS = {"title": "标题", "kind": "类型", "org": "机构", "role": "角色", "level": "级别", "time": "时间",
+                "description": "描述", "highlights": "成果要点", "skills": "技能", "featured": "代表作", "links": "关联"}
+_NUMBERS = {"疑似手机号": re.compile(r"(?<!\d)1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)"),
+            "疑似身份证号": re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")}
 GIT_TIMEOUT = 180  # 秒；第一次推送可能要等用户在弹窗里登录
 
 
@@ -65,62 +71,125 @@ def site_url(repo_url: str) -> str:
 # ---------- 发布清单（第二道保险） ----------
 
 def snapshot(data: sitegen.SiteData) -> dict:
-    """这次要发布的内容摘要：经历、文件、个人资料。存进 PublishState，下次比较用。"""
+    """这次要发布的全部内容：经历、文件、个人资料。存进 PublishState，下次比较用。"""
     p = data.profile
+    links: dict[str, list[str]] = {}
+    titles = {f"entry:{it.entry.id}": it.entry.title for it in data.entries}
+    for link in data.graph["links"]:
+        if link["type"] == "relation":
+            links.setdefault(link["source"], []).append(f"{link['outLabel']}「{titles[link['target']]}」")
+    avatar = PROFILE_DIR / p.avatar if p.avatar else None
     return {
-        "entries": {str(it.entry.id): it.entry.title for it in data.entries},
-        "files": {f.path: {"name": f.name, "entry": it.entry.title}
+        "entries": {str(it.entry.id): _entry_text(it.entry, links.get(f"entry:{it.entry.id}", []))
+                    for it in data.entries},
+        "files": {f.path: {"name": f.original, "entry": it.entry.title, "sha256": f.sha256,
+                           "meta": clean.clean(f.source.read_bytes(), f.source.suffix)[1]}
                   for it in data.entries for f in it.files},
-        "profile": {k: getattr(p, k) for k in PROFILE_FIELDS},
+        "profile": {k: getattr(p, k) for k in PROFILE_FIELDS} | {"status": p.status_label()},
+        "avatar_meta": clean.clean(avatar.read_bytes())[1] if avatar and avatar.exists() else clean.CLEAN,
     }
+
+
+def _entry_text(e: Entry, links: list[str]) -> dict[str, str]:
+    """一条经历会公开的全部文字，按 ENTRY_FIELDS 分项。"""
+    end = "至今" if e.end == "now" else e.end
+    return {
+        "title": e.title, "kind": kind_of(e.kind).label, "org": e.org, "role": e.role, "level": e.level,
+        "time": f"{e.start} ~ {end}" if end else e.start,
+        "description": e.description, "highlights": "\n".join(e.highlight_lines()),
+        "skills": "、".join(sorted(s.name for s in e.skills)),
+        "featured": FEATURED_STYLES[e.featured_style or default_featured_style(e.kind)].name if e.featured else "",
+        "links": "、".join(sorted(links)),
+    }
+
+
+def private_hint(text: str) -> str:
+    """文字里像私人资料的地方：命中的敏感词，或者“疑似手机号”；没有就返回空字符串。"""
+    return sensitive_word(text) or next((name for name, rule in _NUMBERS.items() if rule.search(text)), "")
 
 
 @dataclass
 class Change:
-    key: str            # 表单里勾选用的标识：e<经历编号> / 文件在网站里的路径
+    key: str            # 表单里勾选用的标识：e<经历编号> / 文件在网站里的路径 / profile / avatar
     label: str
     detail: str = ""
-    flagged: str = ""   # 标红的原因（命中的敏感词），空表示不标红
+    flagged: str = ""   # 标红的原因，空表示不标红
     path: str = ""      # 文件在网站里的路径（用来显示缩略图）
+    fields: list[tuple[str, str, str]] = field(default_factory=list)  # 改了哪几项：(名称, 原来, 现在)
 
 
 @dataclass
 class Diff:
     first_time: bool
     added_entries: list[Change] = field(default_factory=list)
+    changed_entries: list[Change] = field(default_factory=list)
     removed_entries: list[str] = field(default_factory=list)
     added_files: list[Change] = field(default_factory=list)
     removed_files: list[str] = field(default_factory=list)
-    profile_changes: list[str] = field(default_factory=list)
+    profile_changes: list[Change] = field(default_factory=list)  # 最多两条：资料文字、头像
 
     @property
     def flagged(self) -> list[Change]:
-        return [c for c in self.added_entries + self.added_files if c.flagged]
+        return [c for c in self.added_entries + self.changed_entries + self.added_files + self.profile_changes
+                if c.flagged]
 
     @property
     def empty(self) -> bool:
-        return not (self.added_entries or self.removed_entries or self.added_files
+        return not (self.added_entries or self.changed_entries or self.removed_entries or self.added_files
                     or self.removed_files or self.profile_changes)
+
+
+def _changed_fields(names: dict[str, str], old: dict, new: dict) -> list[tuple[str, str, str]]:
+    return [(label, old.get(key, ""), new.get(key, "")) for key, label in names.items()
+            if new.get(key, "") != old.get(key, "")]
+
+
+def _text_flag(fields: list[tuple[str, str, str]]) -> str:
+    """改过的几项里有没有像私人资料的内容，返回标红的原因。"""
+    for label, _, text in fields:
+        hint = private_hint(text)
+        if hint:
+            return f"{label}里有「{hint}」"
+    return ""
+
+
+def _file_flag(info: dict) -> str:
+    hint = private_hint(info["name"])
+    if hint:
+        return f"文件名里有「{hint}」"
+    if info["meta"] == clean.UNKNOWN:
+        return "这种文件可能带有定位、作者等信息，程序去不掉"
+    return ""
 
 
 def diff(old: dict | None, new: dict) -> Diff:
     old = old or {}
     d = Diff(first_time=not old)
-    old_entries, old_files = old.get("entries", {}), old.get("files", {})
-    for eid, title in new["entries"].items():
-        if eid not in old_entries:
-            d.added_entries.append(Change(f"e{eid}", title, flagged=sensitive_word(title)))
-    d.removed_entries = [t for eid, t in old_entries.items() if eid not in new["entries"]]
+    # 旧版快照里经历只存了标题，当作其他几项都是空的，这样会全部列出来
+    old_entries = {eid: {"title": e} if isinstance(e, str) else e for eid, e in old.get("entries", {}).items()}
+    old_files = old.get("files", {})
+    for eid, text in new["entries"].items():
+        fields = _changed_fields(ENTRY_FIELDS, old_entries.get(eid, {}), text)
+        if fields:
+            group = d.changed_entries if eid in old_entries else d.added_entries
+            group.append(Change(f"e{eid}", text["title"], flagged=_text_flag(fields), fields=fields))
+    d.removed_entries = [e["title"] for eid, e in old_entries.items() if eid not in new["entries"]]
     for path, info in new["files"].items():
-        if path not in old_files:
-            d.added_files.append(Change(path, info["name"], detail=f"属于「{info['entry']}」",
-                                        flagged=sensitive_word(info["name"]), path=path))
+        # 编号可能被新文件重复使用，所以还要比内容
+        if old_files.get(path, {}).get("sha256") != info["sha256"]:
+            detail = f"属于「{info['entry']}」"
+            if info["meta"] == clean.PDF:
+                detail += " · PDF 里可能有作者姓名，程序去不掉，介意的话先处理一下"
+            d.added_files.append(Change(path, info["name"], detail=detail, flagged=_file_flag(info), path=path))
     d.removed_files = [info["name"] for path, info in old_files.items() if path not in new["files"]]
-    old_profile = old.get("profile", {})
-    for key, label in PROFILE_FIELDS.items():
-        if new["profile"].get(key, "") != old_profile.get(key, ""):
-            if new["profile"].get(key) or old_profile.get(key):
-                d.profile_changes.append(label)
+
+    fields = _changed_fields(PROFILE_FIELDS, old.get("profile", {}), new["profile"])
+    texts = [f for f in fields if f[0] != "头像"]
+    if texts:
+        d.profile_changes.append(Change("profile", "个人资料", flagged=_text_flag(texts), fields=texts))
+    if len(texts) != len(fields):
+        flagged = "这张图片可能带有定位等信息，程序去不掉" if new["avatar_meta"] == clean.UNKNOWN else ""
+        d.profile_changes.append(Change("avatar", "头像" if new["profile"]["avatar"] else "头像（已删除）", flagged=flagged))
     return d
 
 

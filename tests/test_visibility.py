@@ -161,3 +161,37 @@ def test_add_visibility_migration(client):
     assert conn.execute("SELECT visibility FROM entry WHERE title = '老条目'").fetchone() == ("",)
     assert migrations.column_exists(conn, "attachment", "visibility")
     conn.close()
+
+
+def private_entry_with_file(client, make_entry, name: str) -> tuple[int, int]:
+    eid = make_entry(kind="other", title="私密经历", files=[("files", (name, png(name.encode()), "image/png"))])
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PRIVATE})
+    return eid, file_named(name).id
+
+
+def test_file_stays_private_after_leaving_private_entry(client, make_entry):
+    """删掉私密经历、或把它的文件换到公开的经历，文件仍然私密，公开要先确认。"""
+    pub = make_entry(kind="project", title="公开项目")
+    client.post(f"/entries/{pub}/visibility", data={"value": VIS_PUBLIC})
+
+    eid, fid = private_entry_with_file(client, make_entry, "甲.png")
+    assert "已归到「公开项目」，仍是私密" in client.post(f"/files/{fid}/assign", data={"entry_id": str(pub)}).text
+    client.post(f"/files/{fid}/visibility", data={"value": VIS_PUBLIC})
+    assert get(Attachment, fid).visibility == VIS_PRIVATE
+
+    eid, fid = private_entry_with_file(client, make_entry, "乙.png")
+    assert "1 个私密文件已放进私密文件夹" in client.post(f"/entries/{eid}/delete").text
+    att = get(Attachment, fid)
+    assert att.visibility == VIS_PRIVATE and att.stored_path.startswith("_私密/")
+
+    eid, fid = private_entry_with_file(client, make_entry, "丙.png")
+    assert "已放回私密文件夹" in client.post(f"/files/{fid}/assign", data={"entry_id": ""}).text
+    assert get(Attachment, fid).stored_path.startswith("_私密/")
+
+
+def test_editing_private_entry_keeps_file_setting(client, make_entry):
+    """只是改标题、文件跟着改名，不算离开私密经历。"""
+    eid, fid = private_entry_with_file(client, make_entry, "丁.png")
+    client.post(f"/entries/{eid}/edit", data={"kind": "other", "title": "改了标题"})
+    att = get(Attachment, fid)
+    assert att.visibility == VIS_DEFAULT and "改了标题" in att.stored_path

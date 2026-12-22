@@ -426,6 +426,12 @@ body.dragging-item [data-private-drop] { outline: 2px dashed #a58be6; outline-of
 .thumb { width: 44px; height: 32px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-2); }
 .thumb.ext { display: inline-flex; align-items: center; justify-content: center; }
 .flagged-card { border-color: #f3b4b4; }
+.change-fields { width: 100%; }
+.change-fields summary { cursor: pointer; }
+.change-fields dl { margin: 6px 0 4px 16px; display: grid; grid-template-columns: 5em 1fr; gap: 4px 12px; font-size: 13px; }
+.change-fields dt { color: var(--muted); }
+.change-fields dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.change-fields del { display: block; color: var(--muted); }
 .publish-target { margin: 16px 0 10px; font-size: 13px; color: var(--muted); }
 .confirm-all { margin: 6px 0 10px; font-weight: 600; }
 @media (max-width: 720px) { .publish-settings { grid-template-columns: 1fr; } }

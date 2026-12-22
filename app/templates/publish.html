@@ -1,10 +1,22 @@
 {% extends "base.html" %}
 {% block title %}发布个人网站{% endblock %}
 {% block content %}
+{# 一条经历或个人资料改了哪几项，点开看原来和现在的内容 #}
+{% macro field_list(c, is_new=false) %}
+  <details class="change-fields">
+    <summary>{{ c.label }} <span class="muted small">{{ '点开看会公开的内容' if is_new else '改了' ~ (c.fields | map('first') | join('、')) }}</span></summary>
+    <dl>
+      {% for name, old, new in c.fields %}
+        <dt>{{ name }}</dt>
+        <dd>{% if old and not is_new %}<del>{{ old }}</del>{% endif %}{% if new %}<span>{{ new }}</span>{% else %}<span class="muted">（已清空）</span>{% endif %}</dd>
+      {% endfor %}
+    </dl>
+  </details>
+{% endmacro %}
 <div class="page-head">
   <a class="back" href="/site#publish">← 个人主页</a>
   <h1>发布清单</h1>
-  <p class="muted">发布前最后看一眼：下面是{{ '第一次发布，网站上的全部内容' if changes.first_time else '和上次发布相比的变化' }}。<b>标红的</b>名字看起来像私人资料，必须逐条勾选才能发布。</p>
+  <p class="muted">发布前最后看一眼：下面是{{ '第一次发布，网站上的全部内容' if changes.first_time else '和上次发布相比的变化' }}。<b>标红的</b>看起来像私人资料，必须逐条勾选才能发布。</p>
 </div>
 
 {% if repo_error %}
@@ -21,7 +33,7 @@
           <label><input type="checkbox" name="ack" value="{{ c.key }}" required>
             {% if c.path and preview_files[c.path].is_image %}<img src="/site/publish/file/{{ c.path }}" alt="" class="thumb">{% endif %}
             <b>{{ c.label }}</b></label>
-          <span class="small">含「{{ c.flagged }}」{% if c.detail %} · {{ c.detail }}{% endif %}</span>
+          <span class="small">{{ c.flagged }}{% if c.detail %} · {{ c.detail }}{% endif %}</span>
         </li>
       {% endfor %}
     </ul>
@@ -35,10 +47,15 @@
     {% endif %}
     {% if changes.added_entries %}
       <h2>🌐 {{ '会公开的经历' if changes.first_time else '新公开的经历' }} <span class="muted small">{{ changes.added_entries | length }}</span></h2>
-      <ul class="change-list">{% for c in changes.added_entries %}<li class="{{ 'flagged' if c.flagged }}">{{ c.label }}</li>{% endfor %}</ul>
+      <ul class="change-list">{% for c in changes.added_entries %}<li class="{{ 'flagged' if c.flagged }}">{{ field_list(c, true) }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if changes.changed_entries %}
+      <h2>✏️ 内容有改动的经历 <span class="muted small">{{ changes.changed_entries | length }}</span></h2>
+      <ul class="change-list">{% for c in changes.changed_entries %}<li class="{{ 'flagged' if c.flagged }}">{{ field_list(c) }}</li>{% endfor %}</ul>
     {% endif %}
     {% if changes.added_files %}
       <h2>📎 {{ '会公开的证明文件' if changes.first_time else '新公开的证明文件' }} <span class="muted small">{{ changes.added_files | length }}</span></h2>
+      <p class="muted small">这里是原文件名，只有你看得到；网站上显示成「证明 1」「证明 2」。图片里的定位、拍摄时间等信息会自动去掉。</p>
       <ul class="change-list files">
         {% for c in changes.added_files %}
           <li class="{{ 'flagged' if c.flagged }}">
@@ -54,10 +71,11 @@
         {% for t in changes.removed_entries %}<li>经历：{{ t }}</li>{% endfor %}
         {% for t in changes.removed_files %}<li>文件：{{ t }}</li>{% endfor %}
       </ul>
+      <p class="muted small">撤下后网站上就看不到了，但公开仓库的历史记录里仍能翻到以前发布过的内容。真有不该公开的，要到 GitHub 上删掉整个仓库再重新发布。</p>
     {% endif %}
     {% if changes.profile_changes %}
       <h2>👤 个人资料有改动</h2>
-      <p>{{ changes.profile_changes | join('、') }}</p>
+      <ul class="change-list">{% for c in changes.profile_changes %}<li class="{{ 'flagged' if c.flagged }}">{% if c.fields %}{{ field_list(c, changes.first_time) }}{% else %}{{ c.label }}{% endif %}</li>{% endfor %}</ul>
     {% endif %}
 
     <div class="publish-target">
