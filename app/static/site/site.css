@@ -1,5 +1,12 @@
 /* 个人网站的样式（会原样复制到生成的网站里 assets/site.css）。
    深色星空主题，和星图一致；不引用任何外部字体或网址。 */
+/* 英文大字用的窄体粗字：Barlow Condensed Bold（SIL 开源字体许可 OFL 1.1，许可全文在 fonts/OFL.txt）。
+   字体文件随网站一起发布，不从外部网址加载 */
+@font-face {
+  font-family: "Site Display";
+  src: url("fonts/BarlowCondensed-Bold.ttf") format("truetype");
+  font-weight: 700; font-style: normal; font-display: swap;
+}
 :root {
   --bg: #070912;
   --bg-2: #0d1120;

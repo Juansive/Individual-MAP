@@ -158,3 +158,13 @@ def test_page_data_for_new_design(client, make_entry):
     assert 1 <= new["lv"] <= 5 and d["entries"][0]["end"] == "now"
     text = str(d)
     assert "没公开的奖" not in text and "草稿" not in text and "xm@example.com" not in text
+
+
+def test_display_font_is_bundled(client):
+    """英文大字的字体和它的开源许可随网站一起发布，不从外部加载。"""
+    files = build_files()
+    font = files["assets/fonts/BarlowCondensed-Bold.ttf"]
+    assert font[:4] == b"\x00\x01\x00\x00" and len(font) > 50_000       # 真的 TrueType 字体
+    assert b"SIL Open Font License" in files["assets/fonts/OFL.txt"]
+    css = files["assets/site.css"].decode()
+    assert 'url("fonts/BarlowCondensed-Bold.ttf")' in css and "googleapis" not in css
