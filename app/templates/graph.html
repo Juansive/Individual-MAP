@@ -44,6 +44,7 @@
         <option value="simple">简洁</option>
         <option value="all">全部</option>
         <option value="noRelation">全部（不含关联）</option>
+        <option value="none">隐藏</option>
       </select>
     </label>
     <label class="toggle"><input type="checkbox" id="layered"> 时间分层</label>
@@ -73,6 +74,7 @@
   </div>
 
   <script src="{{ static_url('vendor/graph-lib.js') }}"></script>
+  <script src="{{ static_url('vendor/ships.js') }}"></script>
   <script src="{{ static_url('graph.js') }}"></script>
 </body>
 </html>

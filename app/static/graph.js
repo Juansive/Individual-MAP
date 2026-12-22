@@ -1171,6 +1171,10 @@ function fire() {
   const toFeatured = featured.length > 0 && Math.random() < 0.4;  // 代表作更常收到信号
   const pool = toFeatured ? featured : entries;
   const entry = pool[Math.floor(Math.random() * pool.length)];
+  if (state.linkMode === "none") {  // 连线都藏起来了：没有路可走，只让这颗星自己闪一下
+    if (entry.__parts) entry.__parts.pulse = 1;
+    return;
+  }
   const kindNode = nodeById.get(`kind:${entry.kind}`);
   const me = nodeById.get("me");
   const path = toFeatured ? [linkBetween(me, entry)] : [linkBetween(me, kindNode), linkBetween(kindNode, entry)];
@@ -1179,7 +1183,8 @@ function fire() {
 
   path.forEach((link, i) => {
     if (!link) return;
-    setTimeout(() => Graph.emitParticle(link), i * HOP_MS);
+    // 出发前再看一眼：信号走到一半时，用户可能刚好把连线隐藏了
+    setTimeout(() => { if (linkShown(link)) Graph.emitParticle(link); }, i * HOP_MS);
     setTimeout(() => { if (link.target.__parts) link.target.__parts.pulse = 1; }, (i + 1) * HOP_MS);
   });
 }
@@ -1190,7 +1195,7 @@ function fire() {
 
 // ---------------------------------------------------------------- 时间分层（星盘年轮）
 // 开启后整张网压成一个水平的星盘，每条经历被吸到自己年份的轨道上（越早越靠里）。
-// 轨道代表年份，固定不动；拖走小球时轨道亮起、拉出牵引线，松手后小球像被橡皮筋拉回轨道。
+// 轨道代表年份，固定不动；拖走小球时轨道亮起、拉出牵引线，松手后小球平滑地回到轨道。
 
 const ringRadius = (year) => 45 + (year - state.minYear) * 32;
 
@@ -1245,14 +1250,8 @@ function highlightRing(year, on) {
   r.label.element.classList.toggle("active", on);
 }
 
-// 牵引线：从被拖走的小球连到它在轨道上的“家”，家的位置用一个小光点标出
+// 牵引线：从被拖走的小球连到它原来在轨道上的位置，那里用一个小光点标出
 const tether = { node: null, line: null, dot: null };
-
-function orbitAnchor(n) {
-  const r = Math.hypot(n.x, n.z) || 1;
-  const R = ringRadius(n.year);
-  return new THREE.Vector3((n.x / r) * R, 0, (n.z / r) * R);
-}
 
 function startTether(node) {
   if (!state.layered || node.type !== "entry" || node.year == null) return;
@@ -1275,10 +1274,10 @@ function startTether(node) {
   highlightRing(node.year, true);
 }
 
-function updateTether(home) {
+function updateTether() {
   const n = tether.node;
-  if (!n) return;
-  const a = home ?? orbitAnchor(n);
+  const a = motion.moved.get(n)?.home;
+  if (!a) return;
   const pos = tether.line.geometry.attributes.position;
   pos.setXYZ(0, n.x, n.y, n.z);
   pos.setXYZ(1, a.x, a.y, a.z);
@@ -1297,39 +1296,217 @@ function endTether() {
   tether.line.visible = tether.dot.visible = false;
 }
 
-// 弹簧回弹：松手后小球被“橡皮筋”拉回轨道，会稍微冲过头再晃一下停住
-const spring = { node: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), home: new THREE.Vector3() };
-const SPRING_K = 95;                                // 刚度：越大回得越快
-const SPRING_C = 2 * 0.55 * Math.sqrt(SPRING_K);    // 阻尼：0.55 倍临界阻尼，冲过头约 10% 再轻轻回来
+// ---------------------------------------------------------------- 拖动手感
+// 3D 库自带的做法是一拖就给整张网重新“加热”，所有球一起乱动，松手后也回不到原位。
+// 这里改成自己算：拖动时力学模拟保持静止，只有相连的球按比例柔和地跟着走；松手后全部平滑回到原位。
 
-function startSpring(node) {
-  spring.node = node;
-  spring.pos.set(node.x, node.y, node.z);
-  spring.vel.set(0, 0, 0);
-  spring.home.copy(orbitAnchor(node));
-  node.fx = node.x;
-  node.fy = node.y;
-  node.fz = node.z;
+const FOLLOW_SPEED = 10;        // 拖动时跟随的快慢：越大跟得越紧
+const RETURN_SPEED = 6;         // 松手后归位的快慢：越小越慢，6 大约 1 秒到位
+const FOLLOW_CHILD = 0.7;       // 拖大类时，它的经历跟着走多少（1 = 完全同步）
+const FOLLOW_NEAR = 0.3;        // 其他直接相连的球
+const FOLLOW_FAR = 0.35;        // 再隔一层，在上一层的基础上打几折
+const ALPHA_DECAY = 0.0228;     // 库的默认值：平时力学模拟冷却的速度
+
+// 冻结力学模拟：把“热度”清零，并停掉不停把整张网重心拉回中心的那个力。
+// 布局稳定后（或一开始拖动）就冻结，之后球的位置全由拖动和漂浮决定；重新排布局之前再解冻。
+const layout = { frozen: false, center: null };
+
+function freezeLayout() {
+  if (layout.frozen) return;
+  layout.frozen = true;
+  layout.center = Graph.d3Force("center");
+  Graph.d3Force("center", null);
+  forceGraph().d3AlphaDecay(1);
 }
 
-function stepSpring(dt) {
-  const n = spring.node;
-  if (!n) return;
-  const offset = spring.pos.clone().sub(spring.home);
-  const acc = offset.multiplyScalar(-SPRING_K).sub(spring.vel.clone().multiplyScalar(SPRING_C));
-  spring.vel.addScaledVector(acc, dt);
-  spring.pos.addScaledVector(spring.vel, dt);
-  n.fx = spring.pos.x;
-  n.fy = spring.pos.y;
-  n.fz = spring.pos.z;
-  forceGraph()?.resetCountdown();  // 让引擎继续跑，连线才会跟着小球动
-  updateTether(spring.home);
-  if (spring.pos.distanceTo(spring.home) < 0.5 && spring.vel.length() < 1.5) {
-    delete n.fx;
-    delete n.fy;
-    delete n.fz;
-    spring.node = null;
-    endTether();
+function thawLayout() {
+  if (!layout.frozen) return;
+  layout.frozen = false;
+  Graph.d3Force("center", layout.center);
+  forceGraph().d3AlphaDecay(ALPHA_DECAY);
+}
+
+// moved：球 → { home 原位, pos 当前位置, vel 速度, weight 跟随比例 }
+const motion = { node: null, moved: new Map() };
+
+function moveState(n) {
+  let m = motion.moved.get(n);
+  if (!m) {
+    // 原位不含漂浮的偏移；从这一刻起它归拖动管，漂浮从零重新开始
+    m = { home: new THREE.Vector3(n.x, n.y, n.z).sub(n.__drift.off), pos: new THREE.Vector3(n.x, n.y, n.z), vel: new THREE.Vector3(), weight: 0 };
+    n.__drift.off.set(0, 0, 0);
+    n.__drift.amp = 0;
+    motion.moved.set(n, m);
+  }
+  return m;
+}
+
+// 从被拖的球往外找两层，算出每个球跟着走多少
+function followWeights(node) {
+  const weights = new Map([[node, 1]]);
+  let layer = [node];
+  for (let depth = 0; depth < 2; depth++) {
+    const next = [];
+    for (const from of layer) {
+      // 技能、机构常被很多经历共用，不再从它们往外传，否则半张网都会动
+      if (from !== node && (from.type === "skill" || from.type === "org")) continue;
+      for (const l of from.links) {
+        const to = l.source === from ? l.target : l.source;
+        if (l.type === "featured" || to.type === "me" || weights.has(to)) continue;
+        const child = l.type === "tree" && l.source === from && from.type === "kind";
+        let w = child ? FOLLOW_CHILD : FOLLOW_NEAR;
+        if (depth > 0) w = weights.get(from) * FOLLOW_FAR;
+        // 连着很多经历的技能、机构被其他线“拉住”，跟得少一些
+        if (to.type === "skill" || to.type === "org") w /= Math.sqrt(to.neighbors.length);
+        weights.set(to, w);
+        next.push(to);
+      }
+    }
+    layer = next;
+  }
+  return weights;
+}
+
+function startMotion(node, delta) {
+  freezeLayout();
+  // 库通知我们时球已经挪了第一步，要减回去才是真正的原位（归位途中又被抓住的，原位早就记好了）
+  if (!motion.moved.has(node)) moveState(node).home.sub(new THREE.Vector3(delta.x, delta.y, delta.z));
+  motion.node = node;
+  motion.moved.forEach((m) => { m.weight = 0; });  // 上一次还没归位的球，继续回自己的原位
+  followWeights(node).forEach((w, n) => { moveState(n).weight = w; });
+}
+
+function stepMotion(dt) {
+  if (!motion.moved.size) return;
+  const lead = motion.node && motion.moved.get(motion.node);
+  if (lead) lead.pos.set(motion.node.x, motion.node.y, motion.node.z);
+  const pull = lead ? lead.pos.clone().sub(lead.home) : new THREE.Vector3();
+  const speed = lead ? FOLLOW_SPEED : RETURN_SPEED;
+  const decay = Math.exp(-speed * dt);
+  let moving = !!lead;
+
+  motion.moved.forEach((m, n) => {
+    if (n === motion.node) return;
+    if (n.type !== "me" && n.fx != null) {  // 归位途中又被按住：停在手里
+      m.pos.set(n.x, n.y, n.z);
+      m.vel.set(0, 0, 0);
+      moving = true;
+      return;
+    }
+    // 临界阻尼：最快到位又不冲过头，和帧率无关
+    const target = m.home.clone().addScaledVector(pull, m.weight);
+    const off = m.pos.clone().sub(target);
+    const push = m.vel.clone().addScaledVector(off, speed).multiplyScalar(dt);
+    m.vel.addScaledVector(push, -speed).multiplyScalar(decay);
+    m.pos.copy(target).add(off.add(push).multiplyScalar(decay));
+    placeNode(n, m.pos);
+    if (m.pos.distanceTo(m.home) > 0.05 || m.vel.length() > 0.1) moving = true;
+  });
+
+  updateTether();
+  forceGraph().resetCountdown();  // 让引擎继续跑，连线才会跟着球动
+  if (!moving) endMotion();
+}
+
+function placeNode(n, pos) {
+  n.x = pos.x;
+  n.y = pos.y;
+  n.z = pos.z;
+  n.vx = n.vy = n.vz = 0;
+  if (n.type === "me") [n.fx, n.fy, n.fz] = [n.x, n.y, n.z];  // “我”一直是固定的
+}
+
+// 所有球准确放回原位
+function endMotion() {
+  if (!motion.moved.size) return;
+  motion.moved.forEach((m, n) => placeNode(n, m.home));
+  motion.moved.clear();
+  motion.node = null;
+  endTether();
+}
+
+// ---------------------------------------------------------------- 星体漂浮
+// 布局稳定以后，每个大类带着自己的经历一起缓慢飘，每颗星再加一点自己的小浮动；“我”不动。
+// 只是在原位上叠加偏移（每帧先减掉上一次的，再加新的），所以不会越飘越远。
+
+const DRIFT_GROUP = 4.5;        // 整组一起飘的幅度（全景下 1 个单位约 1.3 像素）
+const DRIFT_SELF = 1.6;         // 每颗星自己的小浮动
+const DRIFT_SPEED = 1;          // 快慢：1 时一个来回约 10~20 秒
+// 网站访客开了系统的“减少动画”就不飘；自己本地用“低特效”控制
+const CALM = !!VISITOR && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const drift = { ready: false, flocks: new Map() };  // ready：布局稳定了；flocks：一起飘的组
+
+// 一条平滑、不重样的路线：每个方向由两个周期不同的正弦叠成
+function driftPath(period) {
+  const axis = () => [0, 1].map((i) => ({
+    w: (Math.PI * 2) / (period * (i ? 1.6 : 1) * (0.85 + Math.random() * 0.3)),
+    p: Math.random() * Math.PI * 2,
+  }));
+  const axes = [axis(), axis(), axis()];
+  return (t, out) => out.fromArray(axes.map(([a, b]) => 0.65 * Math.sin(t * a.w + a.p) + 0.35 * Math.sin(t * b.w + b.p)));
+}
+
+function setupDrift(nodes) {
+  for (const n of nodes) {
+    // 大类和它的经历共用一个组；技能、机构各飘各的
+    const key = n.type === "kind" || n.type === "entry" ? `kind:${n.kind}` : n.id;
+    if (!drift.flocks.has(key)) {
+      drift.flocks.set(key, { path: driftPath(13), at: new THREE.Vector3(), t: 0, rate: 1, hold: false });
+    }
+    n.__drift = { flock: drift.flocks.get(key), path: driftPath(10), off: new THREE.Vector3(), amp: 0 };
+  }
+}
+
+function stepDrift(dt) {
+  const on = drift.ready && !state.lowFx && !CALM;
+  // 悬停或选中的那一组慢慢停下来，方便看和点
+  drift.flocks.forEach((f) => { f.hold = false; });
+  for (const n of [state.hoverNode, state.selected]) if (n?.__drift) n.__drift.flock.hold = true;
+  drift.flocks.forEach((f) => {
+    f.rate += ((f.hold ? 0 : 1) - f.rate) * (1 - Math.exp(-dt * 4));
+    f.t += dt * f.rate * DRIFT_SPEED;
+    f.path(f.t, f.at);
+  });
+
+  const off = new THREE.Vector3();
+  let active = false;
+  for (const n of graphData.nodes) {
+    const d = n.__drift;
+    if (n.type === "me" || motion.moved.has(n)) continue;
+    if (n.fx != null) { active = true; continue; }          // 被按住：停在原地
+    if (!on && d.amp === 0) continue;
+    // 幅度慢慢放大、收小，开关和归位之后都不会突然跳一下
+    d.amp += ((on ? 1 : 0) - d.amp) * (1 - Math.exp(-dt * (on ? 0.8 : 3)));
+    if (!on && d.amp < 0.005) d.amp = 0;
+
+    d.path(d.flock.t, off).multiplyScalar(DRIFT_SELF);
+    if (state.layered && n.type === "entry" && n.year != null) {
+      // 时间分层：只沿着年份轨道来回滑，不离开轨道
+      const x = n.x - d.off.x, z = n.z - d.off.z;
+      const a = (d.flock.at.x * DRIFT_GROUP * d.amp) / (Math.hypot(x, z) || 1);
+      off.set(x * Math.cos(a) - z * Math.sin(a) - x, off.y * d.amp, x * Math.sin(a) + z * Math.cos(a) - z);
+    } else {
+      off.addScaledVector(d.flock.at, state.layered ? DRIFT_GROUP * 0.4 : DRIFT_GROUP).multiplyScalar(d.amp);
+    }
+    n.x += off.x - d.off.x;
+    n.y += off.y - d.off.y;
+    n.z += off.z - d.off.z;
+    d.off.copy(off);
+    active = true;
+  }
+  if (active) forceGraph().resetCountdown();  // 让引擎继续跑，连线才会跟着球动
+}
+
+// 重新排布局之前：所有球回到不含漂浮的位置，等布局再次稳定后重新开始飘
+function stopDrift() {
+  drift.ready = false;
+  for (const n of graphData.nodes) {
+    n.x -= n.__drift.off.x;
+    n.y -= n.__drift.off.y;
+    n.z -= n.__drift.off.z;
+    n.__drift.off.set(0, 0, 0);
+    n.__drift.amp = 0;
   }
 }
 
@@ -1337,7 +1514,9 @@ function setLayered(on, { moveCamera = true } = {}) {
   state.layered = on;
   const years = [...new Set(graphData.nodes.filter((n) => n.year != null).map((n) => n.year))].sort();
   state.minYear = years[0];
-  endTether();
+  endMotion();
+  stopDrift();
+  thawLayout();
   if (on && years.length) {
     Graph.d3Force("year", orbitForce());
     showYearRings(years);
@@ -1479,15 +1658,18 @@ function isVisible(node) {
   return node.neighbors.some((n) => n.type === "entry" && !state.hiddenKinds.has(n.kind));
 }
 
-// 连线开关三档（技能、机构、关联的线叠在一起像蜘蛛网，所以默认收起来）：
+// 连线开关四档（技能、机构、关联的线叠在一起像蜘蛛网，所以默认收起来）：
 //   simple     简洁：只常驻主干（我 → 类型 → 经历），其余连线在悬停或选中某个球时才出现
 //   all        全部
 //   noRelation 全部（不含关联）：条目之间的关联线平时不显示
+//   none       隐藏：主干和代表作金线也收起来，只看星星
 // 任何一档下，悬停或选中的球自己的连线都会显示。
-const LINK_MODES = ["simple", "all", "noRelation"];
+const LINK_MODES = ["simple", "all", "noRelation", "none"];
 
 function linkModeAllows(l) {
-  if (l.type === "tree" || l.type === "featured" || highlightLinks.has(l) || state.linkMode === "all") return true;
+  if (highlightLinks.has(l)) return true;
+  if (state.linkMode === "none") return false;
+  if (l.type === "tree" || l.type === "featured" || state.linkMode === "all") return true;
   return state.linkMode === "noRelation" && l.type !== "relation";
 }
 
@@ -1560,6 +1742,680 @@ function updateStars(dt, t) {
   stars.dust.visible = !state.lowFx;
   stars.dust.rotation.y -= dt * 0.012;
   stars.dust.rotation.x += dt * 0.003;
+}
+
+// ---------------------------------------------------------------- 星云（聚在一起的星）
+// 经历多的大类，有机会被一片很淡的星云裹住。每次打开星图重新抽，一共 1~3 片，少才特别。
+// 不是一个大圆罩：每颗星带一团雾，大类和星之间再补一团，靠得近自然连成一片，形状跟着星走。
+// 挨得近的两类有机会连成一片“大星云”：两种颜色在中间交融，另有外纱、发光的丝缕和新生的小星。
+// （和“星云之路”大类自己的特效 nebulaCloud 是两回事。）
+
+const CLOUD_MIN_ENTRIES = 3;    // 至少几条经历才有资格
+const CLOUD_NEXT = [0.7, 0.45]; // 有了第一片后，再有第二片、第三片的机会
+const CLOUD_GRAND = 0.45;       // 有挨得近的两类时，连成大星云的机会
+const CLOUD_GRAND_GAP = 80;     // 两类之间的空隙小于这个距离，才算挨得近
+const CLOUD_PUFFS = 14;         // 每类最多几团雾，经历再多也不会越叠越亮
+const CLOUD_OPACITY = 0.11;     // 每团雾的浓度
+
+// 平滑的随机起伏（值噪声）：格点上放随机数，中间平滑过渡
+function valueNoise(cells) {
+  const grid = Array.from({ length: (cells + 1) ** 2 }, Math.random);
+  const smooth = (v) => v * v * (3 - 2 * v);
+  return (u, v) => {  // u、v 在 0~1 之间
+    const x = u * cells, y = v * cells;
+    const xi = Math.min(cells - 1, Math.floor(x)), yi = Math.min(cells - 1, Math.floor(y));
+    const fx = smooth(x - xi), fy = smooth(y - yi);
+    const at = (i, j) => grid[(yi + j) * (cells + 1) + xi + i];
+    return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
+  };
+}
+
+// 一团絮状的雾：大起伏定轮廓，细起伏出丝缕，低的地方就是暗缝；边缘渐渐消失。做 3 种，免得看出重复
+const PUFF_TEXTURES = [0, 1, 2].map(() => canvasTexture(256, (ctx, s) => {
+  const layers = [[3, 0.5], [7, 0.27], [15, 0.15], [31, 0.08]].map(([cells, w]) => [valueNoise(cells), w]);
+  const img = ctx.createImageData(s, s);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const u = x / s, v = y / s;
+    const n = layers.reduce((sum, [noise, w]) => sum + noise(u, v) * w, 0);
+    const edge = 1 - Math.hypot(u - 0.5, v - 0.5) * 2;  // 中心 1，边上 0
+    const wisp = Math.min(1, Math.max(0, (n - 0.34) / 0.4)) ** 1.6;
+    // 边界也跟着噪声起伏，外沿才不会是一个圆
+    const fade = Math.min(1, Math.max(0, edge * 1.9 - (1 - n) * 0.75)) * Math.min(1, Math.max(0, edge * 4));
+    img.data.set([255, 255, 255, 255 * wisp * fade ** 2], (y * s + x) * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+}));
+
+// 发光的丝缕：噪声穿过中间值的地方连成细线，像星云里被照亮的边缘
+const FILAMENT_TEXTURES = [0, 1].map(() => canvasTexture(256, (ctx, s) => {
+  const big = valueNoise(6), mid = valueNoise(14), fine = valueNoise(30), soft = valueNoise(5);
+  const img = ctx.createImageData(s, s);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const u = x / s, v = y / s;
+    const n = big(u, v) * 0.55 + mid(u, v) * 0.3 + fine(u, v) * 0.15;
+    // 细线带一圈柔光；再乘一层大起伏，让它断断续续，不是一根连到底
+    const d = Math.abs(n - 0.5);
+    const line = Math.max(0, 1 - d * 26) ** 2 * 0.45 + Math.max(0, 1 - d * 7) ** 2 * 0.55;
+    const broken = Math.min(1, Math.max(0, (soft(u, v) - 0.38) * 2.6));
+    const edge = Math.max(0, 1 - Math.hypot(u - 0.5, v - 0.5) * 2);
+    img.data.set([255, 255, 255, 255 * line * broken * Math.min(1, edge * 1.6) ** 2], (y * s + x) * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+}));
+
+// 正在显示的星云：{ kinds 裹住的大类, grand 是否大星云, puffs 雾团, stars 新生小星 }
+const clouds = [];
+const cloudFade = new Map();  // 大类 → 淡入淡出的进度
+
+const nodePos = (n, out = new THREE.Vector3()) => out.set(n.x, n.y, n.z);
+
+function weightedPick(items, weight) {
+  let roll = Math.random() * items.reduce((sum, i) => sum + weight(i), 0);
+  return items.find((i) => (roll -= weight(i)) < 0) ?? items[0];
+}
+
+// 抽星云，返回若干组大类：[一类] 是普通星云，[两类] 是连起来的大星云。经历越多越容易抽中
+function pickClouds() {
+  const pool = graphData.nodes.filter((n) => n.type === "kind").map((kind) => {
+    const members = graphData.nodes.filter((n) => n.type === "entry" && n.kind === kind.kind);
+    const center = new THREE.Vector3();
+    members.forEach((n) => center.add(nodePos(n).divideScalar(members.length)));
+    const spread = members.reduce((sum, n) => sum + center.distanceTo(nodePos(n)), 0) / members.length;
+    // 走“星云之路”的大类自己就有星云，机会少一些
+    return { kind, members, center, spread, weight: members.length * (kind.path === "nebula" ? 0.4 : 1) };
+  }).filter((c) => c.members.length >= CLOUD_MIN_ENTRIES);
+  if (!pool.length) return [];
+
+  const gap = (a, b) => a.center.distanceTo(b.center) - a.spread - b.spread;
+  const pairs = pool.flatMap((a, i) => pool.slice(i + 1).map((b) => [a, b]))
+    .filter(([a, b]) => gap(a, b) < CLOUD_GRAND_GAP);
+  const grand = pairs.length > 0 && Math.random() < CLOUD_GRAND;
+  const groups = [grand ? weightedPick(pairs, ([a, b]) => a.weight + b.weight) : [weightedPick(pool, (c) => c.weight)]];
+
+  // 再抽别的；离已有的太近就不要，免得没连起来又糊在一起
+  for (const chance of CLOUD_NEXT.slice(grand ? 1 : 0)) {
+    const rest = pool.filter((c) => groups.flat().every((g) => g !== c && gap(g, c) > 30));
+    if (!rest.length || Math.random() > chance) break;
+    groups.push([weightedPick(rest, (c) => c.weight)]);
+  }
+  return groups;
+}
+
+// 加一团雾。a、b、at：位置在 a → b 连线的哪一处；offset 再偏一点；power 浓度倍数
+function addPuff(cloud, { a, b, at, offset = null, kinds, map, color, size, power = 1, spin = 0.03 }) {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial(additive({
+    map, color, opacity: 0, rotation: Math.random() * 6.28,
+  })));
+  sprite.scale.setScalar(size);
+  sprite.renderOrder = -1;  // 先画雾，再画星
+  sprite.raycast = noRaycast;
+  Graph.scene().add(sprite);
+  cloud.puffs.push({ sprite, a, b, at, offset, kinds, power, spin: (Math.random() - 0.5) * spin, phase: Math.random() * 6.28 });
+}
+
+const randomOf = (list) => list[Math.floor(Math.random() * list.length)];
+const randomOffset = (r) => new THREE.Vector3().randomDirection().multiplyScalar(r * (0.4 + Math.random() * 0.6));
+
+function makeClouds() {
+  for (const group of pickClouds()) {
+    const cloud = { kinds: group.map((c) => c.kind), grand: group.length > 1, puffs: [], stars: null };
+    const grow = cloud.grand ? 1.2 : 1;
+    for (const { kind, members } of group) {
+      const chosen = [...members].sort(() => Math.random() - 0.5).slice(0, CLOUD_PUFFS / 2);
+      for (const n of chosen) for (const at of [1, 0.45]) {
+        addPuff(cloud, {
+          a: kind, b: n, at, kinds: [kind], map: randomOf(PUFF_TEXTURES),
+          // 里层是大类本来的颜色，外层往旁边的色相偏一点，像真的星云那样有层次
+          color: tone(kind.color).offsetHSL(at === 1 ? -0.05 - Math.random() * 0.05 : 0, -0.08, 0),
+          size: (at === 1 ? 62 + Math.random() * 18 : 78 + Math.random() * 20) * grow,
+          power: cloud.grand ? 0.8 : 1,  // 大星云层数多，每层淡一点，免得里面的星星发白
+        });
+      }
+    }
+    if (cloud.grand) addGrandParts(cloud, group);
+    clouds.push(cloud);
+  }
+}
+
+// 大星云多出来的部分
+function addGrandParts(cloud, [one, two]) {
+  const kinds = cloud.kinds;
+  const [a, b] = kinds;
+  const colorAt = (t) => tone(a.color).lerp(tone(b.color), t);  // 沿途从一种颜色过渡到另一种
+  const length = one.center.distanceTo(two.center);
+
+  // 桥：把两片连起来，中间的颜色是两边混出来的
+  for (let i = 1; i <= 5; i++) {
+    const at = i / 6;
+    addPuff(cloud, { a, b, at, offset: randomOffset(12), kinds, map: randomOf(PUFF_TEXTURES), color: colorAt(at), size: 80 + Math.random() * 25, power: 0.8 });
+  }
+  // 外纱：几层很大、很淡的雾，撑出体量
+  for (const at of [0.2, 0.5, 0.8]) {
+    addPuff(cloud, { a, b, at, offset: randomOffset(18), kinds, map: randomOf(PUFF_TEXTURES), color: colorAt(at).offsetHSL(-0.06, 0, 0), size: length * 1.1 + 90, power: 0.5, spin: 0.012 });
+  }
+  // 丝缕：细而亮的线，是大星云最显眼的地方
+  for (const at of [0.05, 0.35, 0.65, 0.95]) {
+    addPuff(cloud, { a, b, at, offset: randomOffset(10), kinds, map: randomOf(FILAMENT_TEXTURES), color: colorAt(at).lerp(new THREE.Color("#fff1dc"), 0.15), size: 105 + Math.random() * 30, power: 1.3, spin: 0.02 });
+  }
+
+  // 新生的小星：散在雾里，各自一明一暗
+  const nodes = [...kinds, ...one.members, ...two.members];
+  const anchors = Array.from({ length: 90 }, () => ({
+    a: randomOf(nodes), b: randomOf(nodes), at: Math.random(), offset: randomOffset(20), phase: Math.random() * 6.28, speed: 0.5 + Math.random() * 1.2,
+    color: colorAt(Math.random()).lerp(new THREE.Color("#ffffff"), 0.6),
+  }));
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(anchors.length * 3), 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(anchors.length * 3), 3));
+  const points = new THREE.Points(geometry, new THREE.PointsMaterial(additive({
+    size: 2.6, map: GLOW_TEXTURE, vertexColors: true, opacity: 0,
+  })));
+  points.raycast = noRaycast;
+  points.frustumCulled = false;  // 位置每帧都在变，不做视野裁剪
+  Graph.scene().add(points);
+  cloud.stars = { points, anchors };
+}
+
+function updateClouds(dt, t) {
+  // 低特效、图例里隐藏了这一类时淡出
+  for (const kind of new Set(clouds.flatMap((c) => c.kinds))) {
+    const target = state.lowFx || !isVisible(kind) ? 0 : 1;
+    const now = cloudFade.get(kind) ?? 0;
+    cloudFade.set(kind, now + (target - now) * (1 - Math.exp(-dt * (target ? 0.7 : 4))));
+  }
+  // 悬停别的球时，跟着自己的大类一起变暗；大星云中间的部分要两类都在才显示
+  const fadeOf = (kinds) => Math.min(...kinds.map((k) => cloudFade.get(k) * (k.__parts?.fade ?? 1)));
+  const from = new THREE.Vector3(), to = new THREE.Vector3();
+  const place = (p) => {
+    nodePos(p.a, from).lerp(nodePos(p.b, to), p.at);
+    return p.offset ? from.add(p.offset) : from;
+  };
+
+  for (const c of clouds) {
+    for (const p of c.puffs) {
+      const o = CLOUD_OPACITY * p.power * fadeOf(p.kinds);
+      p.sprite.visible = o > 0.001;
+      p.sprite.position.copy(place(p));
+      p.sprite.material.rotation += dt * p.spin;
+      p.sprite.material.opacity = o * (0.85 + 0.15 * Math.sin(t * 0.35 + p.phase));
+    }
+    if (!c.stars) continue;
+    const { points, anchors } = c.stars;
+    const { position, color } = points.geometry.attributes;
+    anchors.forEach((s, i) => {
+      const v = place(s);
+      position.setXYZ(i, v.x, v.y, v.z);
+      const glow = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase)) ** 3;
+      color.setXYZ(i, s.color.r * glow, s.color.g * glow, s.color.b * glow);
+    });
+    position.needsUpdate = color.needsUpdate = true;
+    points.material.opacity = 0.8 * fadeOf(c.kinds);
+    points.visible = points.material.opacity > 0.005;
+  }
+}
+
+// ---------------------------------------------------------------- 背景：银河与远景星云
+// 都放在 stars.sky 里，跟着镜头走，永远在最远处。亮度压得很低（低于泛光阈值），只让背景不空。
+
+const SKY_BRIGHT = 0.6;         // 银河和远景星云的亮度，0~1
+
+// 横向首尾相接的噪声，贴到球上才没有接缝
+function wrapNoise(nx, ny) {
+  const grid = Array.from({ length: nx * (ny + 1) }, Math.random);
+  const smooth = (v) => v * v * (3 - 2 * v);
+  return (u, v) => {
+    const x = u * nx, y = v * ny;
+    const xi = Math.floor(x) % nx, yi = Math.min(ny - 1, Math.floor(y));
+    const fx = smooth(x - Math.floor(x)), fy = smooth(y - yi);
+    const at = (i, j) => grid[(yi + j) * nx + ((xi + i) % nx)];
+    return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
+  };
+}
+
+function makeMilkyWay() {
+  const w = 1024, h = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(w, h);
+  const layers = [[12, 8, 0.45], [28, 18, 0.3], [64, 40, 0.16], [140, 80, 0.09]].map(([a, b, k]) => [wrapNoise(a, b), k]);
+  const lane = wrapNoise(18, 10);
+  for (let y = 0; y < h; y++) {
+    const lat = (y / h - 0.5) * Math.PI;
+    if (Math.abs(lat) > 0.75) continue;  // 离银河远的地方留空
+    for (let x = 0; x < w; x++) {
+      const u = x / w, v = y / h;
+      const n = layers.reduce((sum, [noise, k]) => sum + noise(u, v) * k, 0);
+      const core = Math.exp(-(((u - 0.5) / 0.13) ** 2));  // 银心：更宽、更亮、偏紫
+      const bend = (lane(u, 0.3) - 0.5) * 0.16;
+      const width = 0.17 + core * 0.09;
+      const band = Math.exp(-(((lat - bend) / width) ** 2)) * Math.max(0, n - 0.27) * 2.1;
+      // 中间一条弯弯曲曲的暗缝
+      const dark = 1 - 0.75 * Math.exp(-(((lat - bend * 0.4 - (n - 0.5) * 0.25) / 0.045) ** 2)) * (0.4 + 0.6 * lane(u, v));
+      const raw = band * dark * (0.75 + core * 0.4);
+      const light = raw / (1 + raw * 0.9) + (Math.random() - 0.5) * 0.02 * band;  // 加一点颗粒，避免色带；最亮处压一压
+      const i = (y * w + x) * 4;
+      img.data[i] = light * (46 + core * 14);
+      img.data[i + 1] = light * (56 - core * 2);
+      img.data[i + 2] = light * (92 - core * 4);
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const band = new THREE.Mesh(
+    new THREE.SphereGeometry(1800, 48, 32),
+    new THREE.MeshBasicMaterial(additive({ map, side: THREE.BackSide, fog: false, opacity: Math.min(1, SKY_BRIGHT) })),
+  );
+  band.renderOrder = -10;
+  band.raycast = noRaycast;
+
+  // 银河里密密的小星
+  const dots = starLayer(1500, 1000, 1700, 5, 0.32);
+  const pos = dots.geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const lat = (Math.random() + Math.random() + Math.random() - 1.5) * 0.28;
+    pos.setXYZ(i, Math.cos(a) * Math.cos(lat) * 1500, Math.sin(lat) * 1500, Math.sin(a) * Math.cos(lat) * 1500);
+  }
+
+  const group = new THREE.Group();
+  group.add(band, dots);
+  // 先转经度（银心落在默认视角偏右），再整体倾斜：不管自转到哪个方向，都能看到一段斜着的银河
+  group.rotation.set(0, 1.25, 0.5, "ZYX");
+  return group;
+}
+
+// 三片远景星云：又大又暗，散在天空不同方向
+function makeFarNebulae() {
+  const group = new THREE.Group();
+  [["#3f5fae", 0.4, 0.35], ["#7a3f8f", 2.6, -0.3], ["#2f7a78", 4.5, 0.15]].forEach(([color, a, lat]) => {
+    for (let i = 0; i < 4; i++) {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial(additive({
+        map: PUFF_TEXTURES[i % PUFF_TEXTURES.length], color: new THREE.Color(color).offsetHSL((Math.random() - 0.5) * 0.08, 0, 0),
+        opacity: 0.08 * SKY_BRIGHT, rotation: Math.random() * 6.28, fog: false,
+      })));
+      const b = a + (Math.random() - 0.5) * 0.35, c = lat + (Math.random() - 0.5) * 0.25;
+      sprite.position.set(Math.cos(b) * Math.cos(c), Math.sin(c), Math.sin(b) * Math.cos(c)).multiplyScalar(1600);
+      sprite.scale.setScalar(650 + Math.random() * 350);
+      sprite.renderOrder = -9;
+      sprite.raycast = noRaycast;
+      group.add(sprite);
+    }
+  });
+  return group;
+}
+
+stars.deep = new THREE.Group();
+stars.deep.add(makeMilkyWay(), makeFarNebulae());
+stars.sky.add(stars.deep);
+
+// ---------------------------------------------------------------- 背景：流星和稀有彩蛋
+// 流星每 20~40 秒一颗，又小又淡。彩蛋几分钟才出现一种：飞船、长尾彗星、超新星、星鲸，轮完一遍才会重复。
+// 网址加上 ?eggs（/graph?eggs）会一个接一个地播，方便看效果。
+
+const METEOR_EVERY = [20, 40];      // 秒
+const EGG_EVERY = [120, 300];
+const EGG_DEMO = new URLSearchParams(location.search).has("eggs");
+const SKY_DIST = 900;               // 离镜头多远：在所有星球后面；这个距离上 1 个单位约 1 像素
+
+stars.events = new THREE.Group();   // 跟着镜头平移，但不跟着天空自转
+const skyEvents = [];               // 正在播放的，每个是 (dt) => 是否还要继续
+const between = ([a, b]) => a + Math.random() * (b - a);
+const skyTimer = { meteor: between([8, 20]), egg: EGG_DEMO ? 4 : between(EGG_EVERY), bag: [], last: null };
+
+// 画面上的一点（-1~1）→ 相对镜头的位置。取出现那一刻的视角，之后转动镜头它留在天上原处
+function skyPoint(x, y, dist = SKY_DIST) {
+  const cam = Graph.camera();
+  const half = Math.tan((cam.fov * Math.PI) / 360) * dist;
+  return new THREE.Vector3(x * half * cam.aspect, y * half, -dist).applyQuaternion(cam.quaternion);
+}
+
+// 在 at 这一点朝 ahead 方向走，屏幕上是什么角度：让贴图朝着运动方向。
+// 只看眼前一小步，不能拿航线的起点和终点算：转动视角后其中一头会跑到镜头背后，方向就反了
+function screenAngle(at, ahead) {
+  const inv = Graph.camera().quaternion.clone().invert();
+  const p = at.clone().applyQuaternion(inv);
+  const v = ahead.clone().applyQuaternion(inv);
+  return Math.atan2(v.y * -p.z + p.y * v.z, v.x * -p.z + p.x * v.z);
+}
+
+function skySprite(map, color, w, h = w, opts = {}) {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial(additive({ map, color, opacity: 0, fog: false, ...opts })));
+  sprite.scale.set(w, h, 1);
+  sprite.renderOrder = -5;
+  sprite.raycast = noRaycast;
+  stars.events.add(sprite);
+  return sprite;
+}
+
+function dropSky(...objects) {
+  for (const o of objects) {
+    stars.events.remove(o);
+    o.material.dispose();
+    if (!o.isSprite) o.geometry.dispose();
+  }
+}
+
+const fadeInOut = (k, edge = 0.15) => Math.min(1, k / edge, (1 - k) / edge);  // k：进度 0~1
+
+// 光尾：右端是头，往左渐渐消失
+const STREAK_TEXTURE = canvasTexture(128, (ctx, s) => {
+  const g = ctx.createLinearGradient(0, 0, s, 0);
+  g.addColorStop(0, "rgba(255,255,255,0)");
+  g.addColorStop(0.7, "rgba(255,255,255,0.35)");
+  g.addColorStop(1, "rgba(255,255,255,1)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+  ctx.globalCompositeOperation = "destination-in";
+  const v = ctx.createLinearGradient(0, 0, 0, s);
+  v.addColorStop(0, "rgba(255,255,255,0)");
+  v.addColorStop(0.5, "rgba(255,255,255,1)");
+  v.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, s, s);
+});
+
+// 彗尾：右端是头，越往左越宽、越淡，边缘柔和
+const TAIL_TEXTURE = canvasTexture(256, (ctx, s) => {
+  const img = ctx.createImageData(s, s);
+  const noise = valueNoise(9);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const far = 1 - x / s;                      // 0 = 头，1 = 尾巴尖
+    const half = 0.04 + 0.42 * far ** 0.8;      // 这一处尾巴有多宽
+    const side = Math.abs(y / s - 0.5) / half;
+    const a = Math.exp(-side * side * 3.5) * (1 - far) ** 1.7 * Math.min(1, 0.09 / half + 0.35) * (0.75 + 0.5 * noise(x / s * 0.4, y / s));
+    img.data.set([255, 255, 255, 255 * Math.min(1, a) * Math.min(1, (0.5 - Math.abs(y / s - 0.5)) * 12)], (y * s + x) * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+});
+
+function meteor() {
+  const side = Math.random() < 0.5 ? 1 : -1;
+  const x = side * (0.1 + Math.random() * 0.8), y = 0.35 + Math.random() * 0.55;
+  const from = skyPoint(x, y), to = skyPoint(x - side * (0.3 + Math.random() * 0.25), y - 0.3 - Math.random() * 0.3);
+  const tail = skySprite(STREAK_TEXTURE, "#cfe0ff", 1, 2.6);
+  tail.center.set(1, 0.5);
+  const life = 0.9 + Math.random() * 0.5;
+  let t = 0;
+  skyEvents.push((dt) => {
+    t += dt;
+    const k = Math.min(1, t / life);
+    tail.position.lerpVectors(from, to, k);
+    tail.material.rotation = screenAngle(tail.position, to.clone().sub(from));
+    tail.scale.x = 20 + 110 * Math.sin(Math.PI * Math.min(1, k * 1.2 + 0.1) * 0.8);
+    tail.material.opacity = 0.6 * fadeInOut(k, 0.25);
+    if (k < 1) return true;
+    dropSky(tail);
+    return false;
+  });
+}
+
+// 飞船模型（vendor/ships.js，由 tools/ships/build.py 打包）：第一次用到时才解码。船头朝 +z，上方是 +y
+const shipModels = {};
+
+function shipModel(name) {
+  if (shipModels[name]) return shipModels[name];
+  const data = window.IMAP_SHIPS[name];
+  const bytes = (key) => Uint8Array.from(atob(data[key]), (c) => c.charCodeAt(0)).buffer;
+  const ints = new Int16Array(bytes("position"));
+  const position = Float32Array.from(ints, (v) => (v / 32767) * data.span);
+  const light = new Uint8Array(bytes("light"));
+  const color = new Float32Array(light.length * 3);
+  light.forEach((v, i) => color.fill(v / 255, i * 3, i * 3 + 3));  // 光照已经算好，存成顶点亮度
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(color, 3));
+  geometry.setAttribute("uv", new THREE.BufferAttribute(new Uint16Array(bytes("uv")), 2, true));
+  geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(bytes("index")), 1));
+  const map = new THREE.TextureLoader().load(data.texture);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const material = new THREE.MeshBasicMaterial({ map, color: "#b9c0cc", vertexColors: true, fog: false, side: THREE.DoubleSide });
+  const lights = new THREE.BufferGeometry();
+  lights.setAttribute("position", new THREE.Float32BufferAttribute(data.lights.flat(), 3));
+  return (shipModels[name] = { data, geometry, material, lights });
+}
+
+function shipEgg() {
+  const names = Object.keys(window.IMAP_SHIPS || {});
+  if (!names.length) return cometEgg();  // 模型文件没加载到
+  const { data, geometry, material, lights } = shipModel(names[Math.floor(Math.random() * names.length)]);
+  const side = Math.random() < 0.5 ? 1 : -1;  // 1：从左往右
+  const y = -0.1 + Math.random() * 0.75;
+  // 由近飞向远（或反过来），不是贴着屏幕平移
+  const near = Math.random() < 0.5 ? [0.8, 1.25] : [1.25, 0.8];
+  const from = skyPoint(-1.3 * side, y, SKY_DIST * near[0]);
+  const to = skyPoint(1.3 * side, y + (Math.random() - 0.5) * 0.3, SKY_DIST * near[1]);
+
+  const ship = new THREE.Group();
+  ship.scale.setScalar(data.scale);
+  const windows = new THREE.Points(lights, new THREE.PointsMaterial(additive({
+    size: 3.4, map: GLOW_TEXTURE, color: "#ffe2a8", opacity: 0.8, fog: false,
+  })));
+  ship.add(new THREE.Mesh(geometry, material), windows);
+  ship.traverse((o) => { o.raycast = noRaycast; });
+  stars.events.add(ship);
+  const flames = data.engines.map(([ex, ey, ez, r]) => {
+    const trail = skySprite(STREAK_TEXTURE, data.accent, r * data.scale * 13, r * data.scale * 1.5);
+    trail.center.set(1, 0.5);
+    return { at: new THREE.Vector3(ex, ey, ez), r, trail, glow: skySprite(GLOW_TEXTURE, data.accent, r * data.scale * 3) };
+  });
+
+  const ahead = to.clone().sub(from).normalize();
+  const up = skyUp(ahead);
+  const basis = new THREE.Matrix4();
+  const bankUp = new THREE.Vector3();
+  const life = 24;
+  let t = 0;
+  skyEvents.push((dt) => {
+    t += dt;
+    const k = Math.min(1, t / life);
+    ship.position.lerpVectors(from, to, k).addScaledVector(up, Math.sin(t * 0.7) * 3);
+    // 侧过身把船背露给镜头，再随着起伏轻轻左右晃
+    const facing = ship.position.clone().negate().normalize();
+    facing.addScaledVector(ahead, -facing.dot(ahead)).normalize();
+    const bank = 0.6 + 0.12 * Math.sin(t * 0.55);
+    bankUp.copy(up).multiplyScalar(Math.cos(bank)).addScaledVector(facing, Math.sin(bank)).normalize();
+    basis.makeBasis(new THREE.Vector3().crossVectors(bankUp, ahead), bankUp, ahead);
+    ship.quaternion.setFromRotationMatrix(basis);
+    const angle = screenAngle(ship.position, ahead);
+    flames.forEach(({ at, trail, glow }, i) => {
+      glow.position.copy(at).multiplyScalar(data.scale).applyQuaternion(ship.quaternion).add(ship.position);
+      trail.position.copy(glow.position);
+      trail.material.rotation = angle;
+      glow.material.opacity = 0.62 + 0.12 * Math.sin(t * 17 + i * 2);
+      trail.material.opacity = 0.26 + 0.04 * Math.sin(t * 13 + i);
+    });
+    if (k < 1) return true;
+    stars.events.remove(ship);  // 模型和贴图留着，下次再用
+    windows.material.dispose();
+    dropSky(...flames.flatMap((f) => [f.trail, f.glow]));
+    return false;
+  });
+}
+
+// 和运动方向垂直、大致朝上的方向
+function skyUp(ahead) {
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(Graph.camera().quaternion);
+  return up.addScaledVector(ahead, -up.dot(ahead)).normalize();
+}
+
+function cometEgg() {
+  const side = Math.random() < 0.5 ? 1 : -1;
+  const from = skyPoint(-1.1 * side, 0.75), to = skyPoint(0.75 * side, -0.05 + Math.random() * 0.3);
+  const dust = skySprite(TAIL_TEXTURE, "#ffe3b8", 340, 120);
+  const ion = skySprite(TAIL_TEXTURE, "#8fc4ff", 440, 38);
+  dust.center.set(1, 0.5);
+  ion.center.set(1, 0.5);
+  const head = skySprite(GLOW_TEXTURE, "#e9f3ff", 20);
+  const life = 26;
+  let t = 0;
+  skyEvents.push((dt) => {
+    t += dt;
+    const k = Math.min(1, t / life);
+    const o = fadeInOut(k, 0.2);
+    for (const p of [dust, ion, head]) p.position.lerpVectors(from, to, k);
+    const angle = screenAngle(head.position, to.clone().sub(from));
+    ion.material.rotation = angle;
+    dust.material.rotation = angle + 0.07 * side;  // 两条尾巴微微分开，和真的彗星一样
+    dust.material.opacity = 0.32 * o;
+    ion.material.opacity = 0.5 * o;
+    head.material.opacity = 0.9 * o;
+    if (k < 1) return true;
+    dropSky(dust, ion, head);
+    return false;
+  });
+}
+
+function supernovaEgg() {
+  const at = skyPoint((Math.random() < 0.5 ? 1 : -1) * (0.35 + Math.random() * 0.45), 0.15 + Math.random() * 0.6);
+  const core = skySprite(GLOW_TEXTURE, "#fff2dc", 10);
+  const rays = skySprite(SPARKLE_TEXTURE, "#ffe2bd", 90);
+  // 一圈冲击波，里面裹着两团颜色不同的残骸
+  const shells = [
+    [SHOCK_TEXTURE, "#ff9d7a", 1, 0.22], [PUFF_TEXTURES[0], "#ff8f6b", 1.15, 0.5], [PUFF_TEXTURES[1], "#7fa8ff", 0.85, 0.6],
+  ].map(([map, color, k, o]) => ({ sprite: skySprite(map, color, 1), k, o }));
+  const life = 16;
+  let t = 0;
+  skyEvents.push((dt) => {
+    t += dt;
+    // 先慢慢变亮，2 秒时亮到顶，然后暗下去，留下越来越大的残骸
+    const flash = t < 2 ? (t / 2) ** 4 : Math.exp(-(t - 2) / 1.6);
+    for (const p of [core, rays]) p.position.copy(at);
+    core.scale.setScalar(8 + 34 * flash);
+    core.material.opacity = Math.min(1, 0.25 + flash) * fadeInOut(t / life, 0.08);
+    rays.scale.setScalar(30 + 110 * flash);
+    rays.material.opacity = 0.8 * flash;
+    const s = Math.max(0, (t - 2) / (life - 2));
+    for (const { sprite, k, o } of shells) {
+      sprite.position.copy(at);
+      sprite.scale.setScalar(1 + 150 * k * s ** 0.5);
+      sprite.material.opacity = t < 2 ? 0 : o * (1 - s) ** 1.5;
+    }
+    if (t < life) return true;
+    dropSky(core, rays, ...shells.map((x) => x.sprite));
+    return false;
+  });
+}
+
+// 星鲸：半透明的身体贴在一张会起伏的网格上，身上缀着星点；尾巴摆得比头大
+const WHALE_PATH = "M236 128 C232 104 200 88 160 88 C120 88 84 102 56 118 C46 112 34 96 14 92 C18 108 26 118 36 125 C26 132 18 142 14 158 C34 154 46 140 57 134 C84 146 108 152 128 153 C120 168 108 180 94 188 C118 188 142 174 154 154 C196 156 232 148 236 128 Z";
+
+const whaleTexture = () => canvasTexture(256, (ctx) => {
+  const body = new Path2D(WHALE_PATH);
+  const g = ctx.createLinearGradient(0, 86, 0, 190);
+  g.addColorStop(0, "rgba(150,200,255,0.75)");
+  g.addColorStop(0.45, "rgba(80,120,210,0.3)");
+  g.addColorStop(1, "rgba(120,170,255,0.5)");
+  ctx.shadowColor = "rgba(130,180,255,0.9)";
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = g;
+  ctx.fill(body);
+  ctx.strokeStyle = "rgba(200,225,255,0.8)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke(body);
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "rgba(190,215,255,0.35)";  // 腹部的褶纹
+  for (let i = 0; i < 4; i++) ctx.stroke(new Path2D(`M222 ${137 + i * 3} Q180 ${146 + i * 3} 140 ${143 + i * 2}`));
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(206, 124, 2.4, 0, 7);  // 眼睛
+  ctx.fill();
+});
+
+function whaleEgg() {
+  const side = Math.random() < 0.5 ? 1 : -1;
+  const y = 0.1 + Math.random() * 0.45;
+  const from = skyPoint(-0.95 * side, y - 0.12), to = skyPoint(0.8 * side, y + 0.12);
+  const size = 230;
+  const wave = (x, t) => Math.sin(t * 1.1 + x * 3.2) * 13 * (0.12 + (0.5 - x) ** 2);  // x：-0.5 尾 ~ 0.5 头
+
+  const map = whaleTexture();
+  const body = new THREE.Mesh(
+    new THREE.PlaneGeometry(size, size, 28, 1),
+    new THREE.MeshBasicMaterial(additive({ map, opacity: 0, fog: false, side: THREE.DoubleSide })),
+  );
+  // 在身体轮廓里随机撒星点
+  const probe = document.createElement("canvas").getContext("2d");
+  const outline = new Path2D(WHALE_PATH);
+  const spots = [];
+  while (spots.length < 90) {
+    const x = Math.random() * 256, py = Math.random() * 256;
+    if (probe.isPointInPath(outline, x, py)) spots.push([x / 256 - 0.5, 0.5 - py / 256]);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(spots.length * 3), 3));
+  const dots = new THREE.Points(geometry, new THREE.PointsMaterial(additive({
+    size: 5, map: GLOW_TEXTURE, color: "#dcebff", opacity: 0, fog: false,
+  })));
+  const rest = body.geometry.attributes.position.clone();
+  for (const o of [body, dots]) {
+    o.renderOrder = -5;
+    o.raycast = noRaycast;
+    o.frustumCulled = false;
+    stars.events.add(o);
+  }
+
+  // 身体的朝向：x 轴沿着游动方向，y 轴朝上，正对出现那一刻的镜头
+  const ahead = to.clone().sub(from).normalize();
+  const up = skyUp(ahead);
+  const basis = new THREE.Matrix4().makeBasis(ahead, up, new THREE.Vector3().crossVectors(ahead, up));
+  const life = 40;
+  let t = 0;
+  skyEvents.push((dt) => {
+    t += dt;
+    const k = Math.min(1, t / life);
+    for (const o of [body, dots]) {
+      o.position.lerpVectors(from, to, k).addScaledVector(up, Math.sin(t * 0.4) * 10);
+      o.quaternion.setFromRotationMatrix(basis);
+    }
+    const pos = body.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, rest.getY(i) + wave(rest.getX(i) / size, t) * 4);
+    spots.forEach(([x, sy], i) => geometry.attributes.position.setXYZ(i, x * size, sy * size + wave(x, t) * 4, 0));
+    pos.needsUpdate = geometry.attributes.position.needsUpdate = true;
+    const o = fadeInOut(k, 0.18);
+    body.material.opacity = 0.13 * o;
+    dots.material.opacity = (0.55 + 0.15 * Math.sin(t * 1.7)) * o;
+    if (k < 1) return true;
+    dropSky(body, dots);
+    map.dispose();
+    return false;
+  });
+}
+
+const EGGS = { ship: shipEgg, comet: cometEgg, supernova: supernovaEgg, whale: whaleEgg };
+
+function updateSkyEvents(dt) {
+  const cam = Graph.camera().position;
+  stars.events.position.copy(cam);
+  // 镜头拉远时整组等比放大：看起来一样大，但始终在所有星球后面
+  stars.events.scale.setScalar(Math.max(1, cam.length() / 500));
+  stars.events.visible = stars.deep.visible = !state.lowFx;
+  if (state.lowFx) return;  // 低特效：停在原处，也不再出现新的
+  for (let i = skyEvents.length - 1; i >= 0; i--) {
+    if (!skyEvents[i](dt)) skyEvents.splice(i, 1);
+  }
+  if (CALM || !drift.ready) return;  // 入场和庆祝时不抢戏
+  skyTimer.meteor -= dt;
+  if (skyTimer.meteor < 0) {
+    meteor();
+    skyTimer.meteor = between(METEOR_EVERY);
+  }
+  if (EGG_DEMO && skyEvents.length) return;  // 演示：等上一个播完
+  skyTimer.egg -= dt;
+  if (skyTimer.egg < 0) {
+    // 像从袋子里摸球：四种都摸完一遍才放回去，不会老是同一种
+    if (!skyTimer.bag.length) {
+      skyTimer.bag = Object.keys(EGGS).sort(() => Math.random() - 0.5);
+      if (skyTimer.bag.at(-1) === skyTimer.last) skyTimer.bag.reverse();
+    }
+    skyTimer.last = skyTimer.bag.pop();
+    EGGS[skyTimer.last]();
+    skyTimer.egg = EGG_DEMO ? 3 : between(EGG_EVERY);
+  }
 }
 
 // ---------------------------------------------------------------- 入场动画
@@ -1930,7 +2786,7 @@ function savePrefs() {
 }
 
 // ---------------------------------------------------------------- 逐帧动画
-// 明暗渐变、悬停加亮、放电闪光、中心呼吸、弹簧回弹、景深雾都在这里更新。
+// 明暗渐变、悬停加亮、放电闪光、中心呼吸、拖动归位、景深雾都在这里更新。
 
 let lastFrame = performance.now();
 
@@ -2006,8 +2862,11 @@ function animate(now) {
     }
   }
 
-  stepSpring(dt);
+  stepMotion(dt);
+  stepDrift(dt);
   updateStars(dt, now / 1000);
+  updateClouds(dt, now / 1000);
+  updateSkyEvents(dt);
   for (let i = effects.length - 1; i >= 0; i--) {
     if (!effects[i](dt)) effects.splice(i, 1);
   }
@@ -2051,21 +2910,25 @@ const Graph = ForceGraph3D({ controlType: "orbit", extraRenderers: [new CSS2DRen
       scheduleRotate();
     }
   })
-  .onNodeDrag((node) => {
+  .onNodeDrag((node, delta) => {
     state.dragging = node;
     state.userMoved = true;
-    spring.node = spring.node === node ? null : spring.node;  // 回弹途中又被抓住，就停止回弹
-    if (tether.node !== node) startTether(node);
-    updateTether();
+    forceGraph().d3AlphaTarget(0);  // 库刚把模拟加热，马上压回去，免得整张网跟着抖
+    if (motion.node !== node) {
+      startMotion(node, delta);
+      endTether();
+      startTether(node);
+    }
   })
   .onNodeDragEnd((node) => {
     state.dragging = null;
-    if (tether.node === node) startSpring(node);
+    motion.moved.get(node)?.pos.set(node.x, node.y, node.z);  // 从真正放手的位置出发
+    motion.node = null;  // 松手：stepMotion() 会把大家平滑送回原位
   })
   .onNodeClick(selectNode)
   .onBackgroundClick(clearSelection);
 
-// 底层的力导向引擎对象：弹簧回弹时要用它保持引擎运转
+// 底层的力导向引擎对象：拖动和归位时要用它保持引擎运转
 const forceGraph = () => Graph.scene().children.find((c) => typeof c.resetCountdown === "function");
 
 // 辉光：阈值调高，只让小球的内核发光，连线和文字不会糊
@@ -2073,7 +2936,7 @@ const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.
 Graph.postProcessingComposer().addPass(bloom);
 
 Graph.scene().fog = new THREE.Fog(BG_COLOR, 300, 900);
-Graph.scene().add(stars.sky, stars.dust);
+Graph.scene().add(stars.sky, stars.dust, stars.events);
 
 // 力学参数：我固定在中心，类型分支离得远一些
 Graph.d3Force("charge").strength(-50);
@@ -2110,6 +2973,7 @@ fetch(VISITOR ? VISITOR.data : "/api/graph").then((r) => r.json()).then((data) =
   });
   const me = nodeById.get("me");
   me.fx = me.fy = me.fz = 0;
+  setupDrift(data.nodes);
 
   graphData = data;
   levelTables = data.levels;
@@ -2150,9 +3014,12 @@ fetch(VISITOR ? VISITOR.data : "/api/graph").then((r) => r.json()).then((data) =
       Graph.camera().position.multiplyScalar(1.6);
       fitView(2600);
     }
-    if (state.dragging) updateTether();
   });
   Graph.onEngineStop(() => {
+    if (drift.ready) return;  // 只是低特效下引擎歇了，布局早就稳定了
+    drift.ready = true;
+    freezeLayout();
+    if (!clouds.length) makeClouds();  // 布局稳定后才知道哪几类离得远，所以现在才抽
     if (!state.userMoved && !state.selected && !state.celebrating) fitView();
   });
 

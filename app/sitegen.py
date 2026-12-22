@@ -31,6 +31,7 @@ SITE_STATIC = STATIC_DIR / "site"
 # 星图访客模式要用到的应用静态文件：网站里的路径 → 应用里的文件
 GRAPH_ASSETS = {
     "assets/graph-lib.js": STATIC_DIR / "vendor" / "graph-lib.js",
+    "assets/ships.js": STATIC_DIR / "vendor" / "ships.js",
     "assets/graph.js": STATIC_DIR / "graph.js",
     "assets/graph.css": STATIC_DIR / "graph.css",
 }

@@ -122,7 +122,7 @@ def test_visitor_graph_is_sanitized(client, make_entry):
     assert all("url" not in n for n in graph["nodes"]) and "/entries/" not in raw
     assert all(n.get("nextSteps", []) == [] for n in graph["nodes"])
     # 星图页面和它要用的文件都在
-    for path in ("starmap.html", "assets/graph.js", "assets/graph-lib.js", "assets/graph.css"):
+    for path in ("starmap.html", "assets/graph.js", "assets/graph-lib.js", "assets/ships.js", "assets/graph.css"):
         assert path in files
     assert 'href="starmap.html"' in files["index.html"].decode()   # 星图下方的“进入 3D”
 
