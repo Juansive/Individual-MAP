@@ -64,7 +64,9 @@ def test_featured_section(client, make_entry):
         client.post(f"/entries/{eid}/feature")
     client.post(f"/entries/{star}/visibility", data={"value": VIS_PUBLIC})
     html = build_files()["index.html"].decode()
-    assert 'id="featured"' in html and "建模国一" in html and "没公开的代表作" not in html
+    # 代表作不单独成块，在列表里用金色标出（行带 featured，标题后有代表作徽记）
+    assert 'class="row featured"' in html and "代表作 · 星冠" in html
+    assert "建模国一" in html and "没公开的代表作" not in html
 
 
 def test_write_keeps_git_and_removes_stale(client, tmp_path):
@@ -119,7 +121,7 @@ def test_visitor_graph_is_sanitized(client, make_entry):
     # 星图页面和它要用的文件都在
     for path in ("starmap.html", "assets/graph.js", "assets/graph-lib.js", "assets/graph.css"):
         assert path in files
-    assert "starmap.html?embed=1" in files["index.html"].decode()
+    assert 'href="starmap.html"' in files["index.html"].decode()   # 星图下方的“进入 3D”
 
 
 def page() -> dict:
@@ -156,6 +158,8 @@ def test_page_data_for_new_design(client, make_entry):
     assert new["fx"] == "spotlight" and new["fxName"] == "聚光灯"
     assert new["files"] == [{"path": f"files/f{att_id('截图.png')}.png", "name": "截图", "image": True}]
     assert 1 <= new["lv"] <= 5 and d["entries"][0]["end"] == "now"
+    assert [e["date"] for e in d["entries"]] == ["2024.09 — NOW", "2026.01", "2025.03"]
+    assert d["stats"] == {"years": 3, "since": 2024, "skills": 2, "featured": 1}
     text = str(d)
     assert "没公开的奖" not in text and "草稿" not in text and "xm@example.com" not in text
 
@@ -168,3 +172,20 @@ def test_display_font_is_bundled(client):
     assert b"SIL Open Font License" in files["assets/fonts/OFL.txt"]
     css = files["assets/site.css"].decode()
     assert 'url("fonts/BarlowCondensed-Bold.ttf")' in css and "googleapis" not in css
+
+
+def test_new_page_layout(client, make_entry):
+    """新页面：首屏用英文名和状态，经历按组排、编号连续，数据以 JSON 给脚本用；邮箱不以完整地址出现。"""
+    client.post("/site/profile", data={"name": "张小明", "name_en": "Xiaoming Zhang", "email": "xm@example.com",
+                                       "status": "open", "status_text": "Seeking an internship"})
+    for kind, title in (("education", "某大学"), ("project", "项目甲")):
+        eid = make_entry(kind=kind, title=title, start="2025-09")
+        client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    files = build_files()
+    html = files["index.html"].decode()
+    assert '<h1 class="name" id="name">Xiaoming Zhang</h1>' in html
+    assert "OPEN TO WORK" in html and "— Seeking an internship" in html
+    assert 'id="group-education"' in html and 'id="group-project"' in html
+    assert 'id="exp-01"' in html and 'id="exp-02"' in html
+    assert '<script type="application/json" id="page-data">' in html and "assets/site.js" in files
+    assert "xm@example.com" not in html and "data-mail" in html

@@ -1,124 +1,127 @@
-{# 个人网站首页（由 app/sitegen.py 渲染成静态文件）。只会拿到公开的内容。 #}
-{% macro entry_card(it, big=false) %}
-{% set e = it.entry %}
-<article class="card entry {{ 'featured' if big }}" style="--kind: {{ it.kind.color }}">
-  <div class="entry-head">
-    <span class="chip kind">{{ it.kind.label }}</span>
-    {% if big %}<span class="chip gold">🏅 代表作</span>{% endif %}
-    <span class="period">{{ e.period_text() }}</span>
-  </div>
-  <h3>{{ e.title }}</h3>
-  {% if e.org or e.role or e.level %}<p class="meta">{{ [e.org, e.role, e.level] | select | join(' · ') }}</p>{% endif %}
-  {% if e.description %}<p class="desc">{{ e.description }}</p>{% endif %}
-  {% if e.highlight_lines() %}
-    <ul class="highlights">{% for h in e.highlight_lines() %}<li>{{ h }}</li>{% endfor %}</ul>
-  {% endif %}
-  {% if e.skills %}<div class="chips">{% for s in e.skills %}<span class="chip">{{ s.name }}</span>{% endfor %}</div>{% endif %}
-  {% if it.files %}
-    <div class="proofs">
-      {% for f in it.files %}
-        {% if f.is_image %}
-          <a class="proof-img" href="{{ f.path }}" target="_blank" rel="noopener"><img src="{{ f.path }}" alt="{{ f.name }}" loading="lazy"></a>
-        {% else %}
-          <a class="proof-file" href="{{ f.path }}" target="_blank" rel="noopener">📄 {{ f.name }}</a>
-        {% endif %}
-      {% endfor %}
-    </div>
-  {% endif %}
-</article>
-{% endmacro %}
+{# 个人网站首页（由 app/sitegen.py 渲染成静态文件）。只会拿到公开的内容。
+   内容都在 HTML 里（不开脚本也能看、搜索引擎能读到）；动画、星图和一步一屏由 assets/site.js 加上去。
+   page 是 sitegen.page_data() 整理好的数据，同一份也以 JSON 写在页面末尾给 site.js 用。 #}
+{% set P = page.profile %}
+{% set words = (P.nameEn or '个人主页').split() %}
+{% macro fx_icon() %}<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c.6 4.6 2.8 6.9 8 8-5.2 1.1-7.4 3.4-8 8-.6-4.6-2.8-6.9-8-8 5.2-1.1 7.4-3.4 8-8z" fill="currentColor"/></svg>{% endmacro %}
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="no-js">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ profile.name or '个人主页' }}{% if profile.headline %} · {{ profile.headline }}{% endif %}</title>
   {% if profile.headline or profile.bio %}<meta name="description" content="{{ profile.headline or profile.bio[:80] }}">{% endif %}
+  <link rel="preload" href="assets/fonts/BarlowCondensed-Bold.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="assets/site.css">
+  <script>document.documentElement.className = "js";</script>
 </head>
 <body>
-  <header class="hero">
-    {# 第 4 步会在这里放只读的 3D 星图；没有星图时显示 CSS 画的星空 #}
-    <div class="hero-sky" id="starmap" aria-hidden="true"></div>
-    <div class="hero-inner">
-      {% if avatar %}<img class="avatar" src="{{ avatar }}" alt="{{ profile.name }}的头像">
-      {% elif profile.name %}<div class="avatar placeholder">{{ profile.name[:1] }}</div>{% endif %}
-      <h1>{{ profile.name or '个人主页' }}</h1>
-      {% if profile.headline %}<p class="headline">{{ profile.headline }}</p>{% endif %}
-      {% if links or profile.email %}
-        <div class="links">
-          {% for name, url in links %}<a href="{{ url }}" target="_blank" rel="noopener">{{ name }}</a>{% endfor %}
-          {% if profile.email %}<a href="mailto:{{ profile.email }}">✉ {{ profile.email }}</a>{% endif %}
-        </div>
-      {% endif %}
-      <nav class="jump">
-        {% if has_map %}<a href="#starmap-section">星图</a>{% endif %}
-        {% if profile.bio %}<a href="#about">关于我</a>{% endif %}
-        {% if site.featured %}<a href="#featured">代表作</a>{% endif %}
-        {% if site.sections %}<a href="#experience">经历</a>{% endif %}
-        {% if site.skills %}<a href="#skills">技能</a>{% endif %}
-      </nav>
-    </div>
-  </header>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="shade"></div>
+<div id="veil"></div>
+<canvas id="fx" aria-hidden="true"></canvas>
 
-  <main>
-    {% if has_map %}
-    <section id="starmap-section">
-      <h2>✦ 我的星图</h2>
-      <p class="map-hint">每颗星是一段经历，连着用到的技能和所在的机构。拖动旋转，点一下看详情；想缩放就 <a href="starmap.html">全屏打开 ↗</a></p>
-      <iframe class="starmap" src="starmap.html?embed=1" title="{{ profile.name or '我' }}的星图" loading="lazy"></iframe>
-    </section>
-    {% endif %}
-
-    {% if profile.bio %}
-    <section id="about">
-      <h2>关于我</h2>
-      <p class="bio">{{ profile.bio }}</p>
-    </section>
-    {% endif %}
-
-    {% if site.featured %}
-    <section id="featured">
-      <h2>🏅 代表作</h2>
-      <div class="grid featured-grid">{% for it in site.featured %}{{ entry_card(it, true) }}{% endfor %}</div>
-    </section>
-    {% endif %}
-
-    {% if site.sections %}
-    <section id="experience">
-      <h2>经历</h2>
-      {# 各类型分组像瀑布流一样排成两栏，条数少的类型不会留下大片空白 #}
-      <div class="groups">
-      {% for kind, items in site.sections %}
-        <div class="group-block">
-          <h3 class="group" style="--kind: {{ kind.color }}">{{ kind.label }}<span>{{ items | length }}</span></h3>
-          {% for it in items %}{{ entry_card(it) }}{% endfor %}
-        </div>
-      {% endfor %}
+<header class="hero layer" id="hero">
+  <div class="hero-pin" id="heroPin">
+    <div class="corner tl"><span class="logo">{{ words[0][:1] | upper }}{% if words | length > 1 %}<b>.</b>{{ words[-1][:1] | upper }}{% else %}<b>.</b>{% endif %}</span></div>
+    <nav class="corner tr" aria-label="链接">
+      {% for name, url in links %}<a href="{{ url }}" target="_blank" rel="noopener">{{ name | upper }}</a>{% endfor %}
+      {% if P.email %}<a class="contact" href="#contact" data-mail>CONTACT →</a>{% endif %}
+    </nav>
+    <div class="name-block" id="nameBlock">
+      <div class="name-meta">
+        {% if P.nameEn != P.name %}<span class="cn">{{ P.name }}</span>{% endif %}
+        {% if P.headlineEn %}<span>{{ P.headlineEn | upper }}</span>{% endif %}
       </div>
-    </section>
-    {% endif %}
+      <h1 class="name" id="name">{{ P.nameEn or '个人主页' }}</h1>
+      {% if P.status or P.statusText %}
+      <p class="status" id="status">{% if P.status %}<i class="pulse"></i><span class="type">{{ P.status }}</span>{% endif %}<span class="text">{% if P.statusText %}{{ '— ' if P.status }}{{ P.statusText }}{% endif %}</span></p>
+      {% endif %}
+    </div>
+    <div class="corner bl">PERSONAL ATLAS — {{ page.year }}</div>
+    {% if page.entries %}<div class="corner bc">SCROLL TO EXPLORE</div>{% endif %}
+    <div class="corner br">{{ page.entries | length }} OBJECTS CATALOGUED</div>
+  </div>
+</header>
 
-    {% if site.skills %}
-    <section id="skills">
-      <h2>技能</h2>
-      {% set show_cat = site.skills | length > 1 or site.skills[0][0].label != '未分类' %}
-      {% for cat, names in site.skills %}
-        <div class="skill-group" style="--c: {{ cat.color }}">
-          {% if show_cat %}<h3>{{ cat.label }}</h3>{% endif %}
-          <div class="chips">{% for name, n in names %}<span class="chip skill" title="{{ n }} 段经历用到">{{ name }}{% if n > 1 %}<small>×{{ n }}</small>{% endif %}</span>{% endfor %}</div>
-        </div>
+<nav class="steps" id="steps" aria-label="板块"></nav>
+{% if has_map %}<div class="hud"><a href="starmap.html">ENTER 3D →</a></div>{% endif %}
+
+<main class="atlas layer" id="atlas">
+  {% if page.entries %}
+  <section class="intro" id="intro">
+    <p class="kicker">THE ATLAS — {{ page.stats.since }} / {{ page.year }}</p>
+    <h2>{{ page.entries | length }} EXPERIENCE{{ 'S' if page.entries | length > 1 }}<br><span>{{ page.stats.years }} YEAR{{ 'S' if page.stats.years != 1 }}</span></h2>
+    <ul class="legend">
+      {% for k in page.kinds %}
+      <li><a href="#group-{{ k.key }}" data-go="{{ k.key }}"><i style="background:{{ k.color }}"></i>{{ k.en }}<b>{{ '%02d' % k.count }}</b></a></li>
       {% endfor %}
-    </section>
-    {% endif %}
+    </ul>
+  </section>
+  {% endif %}
 
-    {% if not (profile.bio or site.entries) %}
-      <section><p class="empty">这里还什么都没有。</p></section>
-    {% endif %}
-  </main>
+  {% for k in page.kinds %}
+  <section class="group" id="group-{{ k.key }}" data-kind="{{ k.key }}">
+    <h2 class="gh"><span class="gh-en" data-text="{{ k.en }}">{{ k.en }}</span>
+      <span class="gh-cn"><i style="background:{{ k.color }}"></i>{{ k.cn }} · {{ k.count }}</span></h2>
+    <ol class="rows">
+      {% for e in page.entries if e.kind == k.key %}
+      <li class="row{{ ' featured' if e.fx }}" id="exp-{{ e.no }}" data-id="{{ e.id }}">
+        <button class="row-head" type="button" aria-expanded="false" aria-controls="body-{{ e.no }}">
+          <span class="num">{{ e.no }}</span>
+          <span class="main">
+            <span class="title">{{ e.title }}{% if e.fx %}<span class="fx" title="代表作 · {{ e.fxName }}">{{ fx_icon() }}</span>{% endif %}</span>
+            <span class="line2">
+              <span class="sub">{{ [e.org, e.role, e.level] | select | join(' · ') }}</span>
+              <span class="side">
+                {% if e.date %}<span class="date">{{ e.date }}</span>{% endif %}
+                <span class="mag" title="成长等级 {{ e.lv }} / 5">{% for n in range(1, 6) %}<i{% if n <= e.lv %} class="on"{% endif %}></i>{% endfor %}</span>
+              </span>
+            </span>
+          </span>
+        </button>
+        <div class="row-body" id="body-{{ e.no }}"><div class="inner"><div class="detail">
+          {% if e.desc or e.points %}
+          <div>
+            {% if e.desc %}<p>{{ e.desc }}</p>{% endif %}
+            {% if e.points %}<ul>{% for pt in e.points %}<li>{{ pt }}</li>{% endfor %}</ul>{% endif %}
+          </div>
+          {% endif %}
+          {% if e.skills or e.files %}
+          <div class="meta">
+            {% if e.skills %}<div><p class="label">SKILLS</p><div class="skills">{% for s in e.skills %}<span>{{ s }}</span>{% endfor %}</div></div>{% endif %}
+            {% if e.files %}
+            <div><p class="label">PROOF</p><div class="files">
+              {% for f in e.files %}
+                {% set cap = 'FIG. ' ~ e.no ~ '-' ~ loop.index %}
+                {% if f.image %}
+                <figure class="fig"><a href="{{ f.path }}" target="_blank" rel="noopener"><img src="{{ f.path }}" alt="{{ f.name }}" loading="lazy" data-cap="{{ cap }} — {{ f.name }}"></a><figcaption>{{ cap }} {{ f.name }}</figcaption></figure>
+                {% else %}
+                <figure class="fig doc"><a href="{{ f.path }}" target="_blank" rel="noopener"><b>{{ f.path.rsplit('.', 1)[-1] | upper }}</b><span>{{ f.name }}</span></a><figcaption>{{ cap }} {{ f.name }}</figcaption></figure>
+                {% endif %}
+              {% endfor %}
+            </div></div>
+            {% endif %}
+          </div>
+          {% endif %}
+        </div></div></div>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endfor %}
 
-  <footer>
-    更新于 {{ site.built_at.strftime('%Y-%m-%d') }} · 由 Individual Map 生成
-  </footer>
+  {% if not page.entries %}<section class="intro" id="intro"><p class="kicker">这里还什么都没有。</p></section>{% endif %}
+</main>
+
+<section class="outro layer" id="outro">
+  <footer><span>UPDATED {{ page.updated }}</span><span>GENERATED BY INDIVIDUAL MAP</span></footer>
+</section>
+
+<div id="peek" aria-hidden="true"><img alt=""></div>
+<div id="lightbox" role="dialog" aria-label="大图"><img alt=""><div class="cap"></div></div>
+
+<script type="application/json" id="page-data">{{ page | tojson }}</script>
+<script src="assets/site.js"></script>
 </body>
 </html>

@@ -135,13 +135,14 @@ def page_data(data: SiteData) -> dict:
             entries.append({
                 "id": no, "no": f"{no:02d}", "kind": kind_key,
                 "title": e.title, "org": e.org, "role": e.role, "level": e.level,
-                "start": e.start, "end": e.end,
+                "start": e.start, "end": e.end, "date": _date_en(e.start, e.end),
                 "lv": entry_growth(e).level,
                 "fx": style, "fxName": FEATURED_STYLES[style].name if style in FEATURED_STYLES else "",
                 "desc": e.description, "points": e.highlight_lines(),
                 "skills": [s.name for s in e.skills],
                 "files": [{"path": f.path, "name": f.name, "image": f.is_image} for f in it.files],
             })
+    starts = {int(e["start"][:4]) for e in entries if e["start"][:4].isdigit()}
     # 邮箱拆成两半，页面上用脚本拼起来，不让爬虫直接从源码里抓到完整地址
     local, _, domain = p.email.partition("@")
     return {
@@ -153,9 +154,22 @@ def page_data(data: SiteData) -> dict:
         },
         "kinds": kinds,
         "entries": entries,
+        # 开篇页和结尾跑马灯上的数字：有几年的经历、从哪年开始、用到多少技能、几条代表作
+        "stats": {"years": len(starts), "since": min(starts, default=data.built_at.year),
+                  "skills": len({n for e in entries for n in e["skills"]}),
+                  "featured": sum(1 for e in entries if e["fx"])},
         "year": data.built_at.year,
         "updated": data.built_at.strftime("%Y-%m-%d"),
     }
+
+
+def _date_en(start: str, end: str) -> str:
+    """列表里的时间：2024.09 — NOW；单个时间点只写一个；没填时间就空着。"""
+    if not start:
+        return ""
+    if not end or end == start:
+        return start.replace("-", ".")
+    return f"{start.replace('-', '.')} — {'NOW' if end == 'now' else end.replace('-', '.')}"
 
 
 def _section_keys(data: SiteData) -> list[str]:

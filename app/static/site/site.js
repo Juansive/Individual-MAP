@@ -1,0 +1,599 @@
+// 个人网站的脚本（会原样复制到生成的网站里 assets/site.js）。
+// 内容已经在 HTML 里了，这里只加效果：开场流星和名字星点、下滑转场、一步一屏、经历展开、大图浏览。
+// 数据来自页面里的 <script id="page-data">（sitegen.page_data() 生成，只含公开内容）。
+// 设计稿：docs/mockup/site-v2.html。不引用任何外部文件。
+(() => {
+"use strict";
+
+// ══════════════ 数据 ══════════════
+const D = JSON.parse(document.getElementById("page-data").textContent);
+const ENTRIES = D.entries;                       // 已按类型分组、组内时间倒序排好，编号全站连续
+const KINDS = Object.fromEntries(D.kinds.map(k => [k.key, k]));
+const presentKinds = D.kinds.map(k => k.key);
+const BUILD_YEAR = D.year;                       // 生成网站的那一年
+// 首屏的大字：英文名（没填就是中文名；都没填就是“个人主页”）
+const NAME_EN = (D.profile.nameEn || document.getElementById("name").textContent).trim().toUpperCase();
+
+// ══════════════ 小工具 ══════════════
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeOutExpo = t => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
+const easeInOut = t => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeIn = t => t * t * t;
+// "2024-09" → 2024.67；没填时间的当作今年
+const ymVal = s => { const [y, m] = (s || "").split("-").map(Number); return y ? y + ((m || 1) - 1) / 12 : BUILD_YEAR; };
+const DISPLAY = '"Site Display", "Bahnschrift Condensed", Impact, sans-serif';
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;   // 系统开了“减少动画”：没有开场和流星
+const ACCENT = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#f2c35b";
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// 邮箱在 HTML 里是拆开的，这里拼回 mailto 链接（不让爬虫直接从源码里抓到完整地址）
+if (D.profile.email.length === 2) {
+  const mail = "mailto:" + D.profile.email.join("@");
+  $$("[data-mail]").forEach(a => { a.href = mail; });
+}
+if (REDUCED) document.body.classList.add("reduced");
+
+// ══════════════ 画布 ══════════════
+const cv = $("#sky"), ctx = cv.getContext("2d");
+const fxc = $("#fx"), fx = fxc.getContext("2d");     // 流星画在这张上（盖在内容上面）
+let W = 0, H = 0, DPR = 1;
+let F = null;              // 星图的位置和大小
+let nameL = null;          // 名字的排版
+let parts = [];            // 名字星点
+const bg = [];             // 背景星
+
+function resize() {
+  DPR = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  fxc.width = W * DPR; fxc.height = H * DPR;
+  fx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  F = W >= 900
+    ? { cx: W * .26, cy: H * .52, R: Math.min(W * .175, H * .4), clipX: W * .52, mobile: false }
+    : { cx: W / 2, cy: H * .225, R: Math.min(W * .3, H * .165), clipX: W, mobile: true };
+  layoutName();
+  sampleName();
+}
+
+// 背景星：很淡，偶尔闪
+for (let i = 0; i < 240; i++) bg.push({ x: Math.random(), y: Math.random(), r: .3 + Math.random() * .9, ph: Math.random() * 6.3, sp: .4 + Math.random() * 1.2 });
+function drawBg(now) {
+  for (const s of bg) {
+    const a = .12 + .22 * (.5 + .5 * Math.sin(now / 1000 * s.sp + s.ph));
+    ctx.fillStyle = `rgba(239,234,224,${a})`;
+    ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r, 0, 6.283); ctx.fill();
+  }
+}
+
+// ── 名字排版：要大。两种排法都试一下，哪种字更大用哪种 ──
+//   一行：XIAOMING ZHANG 横跨整屏；
+//   两行：名在上、姓在下，错位排（上行靠左、下行靠右），字能大很多，名字短的人基本都会选这种
+// 姓用淡金描边，名用实心；只有一个词（比如中文名）时整个实心
+const LH = .86;
+function nameFont(size) { return `700 ${size}px ${DISPLAY}`; }
+function layoutName() {
+  const words = NAME_EN.split(/\s+/).filter(Boolean);
+  const given = words.slice(0, -1), surnameW = words[words.length - 1];
+  ctx.font = nameFont(100);
+  const space = ctx.measureText(" ").width;
+  const lineW = l => l.reduce((s, w) => s + ctx.measureText(w).width, 0) + space * (l.length - 1);
+  const maxW = W * (W < 720 ? .9 : .92);                       // 左右各留 4vw，和四角的文字对齐
+  const options = [
+    { lines: [words], cap: H * .36 },                                       // 一行
+    ...(given.length ? [{ lines: [given, [surnameW]], cap: H * (W < 720 ? .2 : .33) }] : []),   // 两行
+  ].map(o => ({ ...o, size: Math.min(100 * maxW / Math.max(...o.lines.map(lineW)), o.cap) }));
+  const best = options.reduce((a, b) => (b.size > a.size * 1.08 ? b : a));   // 两行要明显更大才换
+  const lines = best.lines, size = best.size;
+  ctx.font = nameFont(size);
+  const sp = ctx.measureText(" ").width;
+  const cap = ctx.measureText(words[0]).actualBoundingBoxAscent;
+  const wOf = l => l.reduce((s, w) => s + ctx.measureText(w).width, 0) + sp * (l.length - 1);
+  const nameEl = $("#name");
+  nameEl.style.height = `${lines.length * size * LH}px`;
+  const blockW = Math.max(...lines.map(wOf));
+  $("#nameBlock").style.width = `${blockW}px`;
+  // 排完版再读位置。相对首屏那一块量（首屏固定在顶上），这样页面滚到别处时改窗口大小也不会量错
+  const top = nameEl.getBoundingClientRect().top - $("#heroPin").getBoundingClientRect().top;
+  const left = W / 2 - blockW / 2;
+  const surname = words.length > 1 ? words.length - 1 : -1;
+  let wi = 0;
+  nameL = { size, lines: lines.map((l, li) => {
+    // 两行时错位：第一行靠左，最后一行靠右；一行时居中
+    let x = lines.length === 1 ? left : li === lines.length - 1 ? left + blockW - wOf(l) : left;
+    const y = top + li * size * LH + size * LH / 2 + cap / 2;   // 大写字母垂直居中
+    return { y, words: l.map(w => { const o = { text: w, x, stroke: wi++ === surname }; x += ctx.measureText(w).width + sp; return o; }) };
+  }) };
+}
+// 把名字画到一张离屏画布上：名实心；姓只描外轮廓（字体的笔画轮廓有重叠，直接描边会露出内部的线，
+// 所以先描一条两倍宽的边，再把字形内部挖掉，只剩外侧一半）
+function renderName(color, outline, dpr = DPR) {
+  const c = document.createElement("canvas");
+  c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.font = nameFont(nameL.size); g.textBaseline = "alphabetic"; g.textAlign = "left";
+  const tmp = document.createElement("canvas");
+  tmp.width = c.width; tmp.height = c.height;
+  const tg = tmp.getContext("2d");
+  tg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  tg.font = g.font; tg.textBaseline = "alphabetic";
+  for (const l of nameL.lines) for (const w of l.words) {
+    if (w.stroke) {
+      tg.lineWidth = outline * 2; tg.lineJoin = "round"; tg.strokeStyle = color.sur;
+      tg.strokeText(w.text, w.x, l.y);
+      tg.globalCompositeOperation = "destination-out";
+      tg.fillText(w.text, w.x, l.y);
+      tg.globalCompositeOperation = "source-over";
+    } else {
+      g.fillStyle = color.given; g.fillText(w.text, w.x, l.y);
+    }
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.drawImage(tmp, 0, 0);
+  return c;
+}
+let nameCache = null;
+function drawName(alpha) {
+  if (alpha <= 0) return;
+  if (!nameCache) nameCache = renderName({ given: "#efeae0", sur: ACCENT }, Math.max(1.2, nameL.size * .009));
+  ctx.save(); ctx.globalAlpha = alpha; ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(nameCache, 0, 0); ctx.restore();
+}
+
+// ══════════════ 年轮星图的几何 ══════════════
+// 中心是“我”，一年一圈（越早越靠里，像年轮）；每种经历类型占一个扇区
+const SPAN = Math.PI * 2 / Math.max(1, presentKinds.length), A0 = -Math.PI / 2, RIN = .17;
+const Y0 = Math.floor(Math.min(BUILD_YEAR, ...ENTRIES.map(e => ymVal(e.start))));
+const Y1 = Math.max(BUILD_YEAR, ...ENTRIES.map(e => Math.floor(ymVal(e.end && e.end !== "now" ? e.end : e.start))));
+const radFrac = v => RIN + (v - Y0) / (Y1 + 1 - Y0) * (1 - RIN);
+presentKinds.forEach((k, ki) => {
+  const list = ENTRIES.filter(e => e.kind === k).sort((a, b) => ymVal(a.start) - ymVal(b.start));
+  list.forEach((e, i) => {
+    const f = list.length === 1 ? .5 : .2 + .6 * i / (list.length - 1);
+    e.ang = A0 + SPAN * (ki + f);
+    e.rf = radFrac(ymVal(e.start));
+  });
+});
+const view = { s: 1, tx: 0, ty: 0 };
+let rot = 0;               // 整张星图转了多少（第 5 块的“转盘”用）
+function starPos(e) {
+  const lx = Math.cos(e.ang + rot) * e.rf * F.R, ly = Math.sin(e.ang + rot) * e.rf * F.R;
+  return { x: F.cx + lx * view.s + view.tx, y: F.cy + ly * view.s + view.ty };
+}
+
+// ── 在名字的字形上取点，生成星点 ──
+const KEEPERS_PER_STAR = 7;   // 转场时每颗经历星由几个星点汇成
+function sampleName() {
+  nameCache = null;                                  // 排版变了，名字要重画
+  const step = Math.max(3, Math.round(nameL.size / 30));
+  const off = renderName({ given: "#fff", sur: "#fff" }, step * .75, 1);   // 取点用 1 倍图就够了；描边取粗一点，免得漏掉
+  const data = off.getContext("2d").getImageData(0, 0, W, H).data;
+  const pts = [];
+  for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) {
+    if (data[(y * W + x) * 4 + 3] > 140) pts.push([x + (Math.random() - .5) * step * .6, y + (Math.random() - .5) * step * .6]);
+  }
+  // 太多就随机抽掉一些，控制在 1800 个以内
+  while (pts.length > 1800) pts.splice(Math.floor(Math.random() * pts.length), 1);
+  // 姓（描边）的点用淡金
+  const surname = nameL.lines.flatMap(l => l.words).find(w => w.stroke);
+  const surY = surname ? nameL.lines.find(l => l.words.includes(surname)).y : 0;
+  parts = pts.map(([gx, gy]) => {
+    const isSur = !!surname && gx >= surname.x - 2 && Math.abs(gy - (surY - nameL.size * .35)) < nameL.size * .6;
+    const ang = Math.random() * 6.283, far = Math.max(W, H) * (.35 + Math.random() * .5);
+    return {
+      gx, gy, gold: isSur,
+      ca: ang, cf: far,                                                     // 开场：从炸开点往这个方向甩出去，再弯回字形
+      delay: INTRO.meteor + Math.random() * 220 + (gx / W) * 140,           // 流星撞上之后几乎同时炸开
+      ring: Y0 + Math.floor(Math.random() * (Y1 + 2 - Y0)),               // 转场：落到哪一圈年轮上
+      ringAng: A0 + Math.random() * Math.PI * 2,
+      bend: (Math.random() - .5) * .9,                                      // 飞行弧线的弯曲程度
+      target: null,
+    };
+  });
+  // 随机挑一部分星点，转场时飞向各段经历在星图上的位置
+  const idx = parts.map((_, i) => i).sort(() => Math.random() - .5);
+  ENTRIES.forEach((e, j) => {
+    for (let k = 0; k < KEEPERS_PER_STAR; k++) { const q = parts[idx[j * KEEPERS_PER_STAR + k]]; if (q) q.target = e; }
+  });
+}
+
+// ══════════════ 开场 + 转场 ══════════════
+// 开场：一颗流星划进来，撞在名字中间炸开，星点甩出去再聚成名字，然后逐字打出英文状态
+const INTRO = { meteor: 600, converge: 1900, solid: 450, typeAt: 2300, charMs: 24, readyAt: 2850 };
+let introStart = performance.now();
+let p = 0, pTarget = 0;        // 转场进度 0~1（跟着滚动）
+let typed = -1;
+const statusEl = $("#status"), statusText = statusEl && $(".text", statusEl);
+const STATUS = statusText ? statusText.textContent : "";
+const introEnd = () => INTRO.typeAt + STATUS.length * INTRO.charMs + 200;
+function skipIntro() { if (performance.now() - introStart < introEnd()) introStart = performance.now() - 99999; }
+if (REDUCED) skipIntro();
+function bez(a, c, b, t) { return (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b; }
+// 名字的中心（开场流星撞上的点，星点从这里炸开）
+function nameCenter() {
+  const ls = nameL.lines;
+  return { x: W / 2, y: (ls[0].y + ls[ls.length - 1].y) / 2 - nameL.size * .35 };
+}
+
+const heroPin = $("#heroPin"), outro = $("#outro");
+const fadeEls = $$(".corner, .name-meta, .status");
+function frame(now) {
+  requestAnimationFrame(frame);
+  const t = now - introStart;
+  p = pTarget;               // 滚动本身已经是平滑的动画，这里不再加惯性
+
+  // 开场的英文状态：逐字打出来；最后四角淡入
+  if (statusEl) {
+    if (t > INTRO.typeAt) {
+      statusEl.classList.add("typing");
+      const n = Math.min(STATUS.length, Math.floor((t - INTRO.typeAt) / INTRO.charMs));
+      if (n !== typed) { typed = n; statusText.textContent = STATUS.slice(0, n); }
+    } else { statusEl.classList.remove("typing"); if (typed !== 0) { typed = 0; statusText.textContent = ""; } }
+  }
+  document.body.classList.toggle("ready", t > INTRO.readyAt);
+
+  // 往下滑时，首屏的文字淡出
+  const fadeHero = 1 - clamp(p / .14);
+  for (const el of fadeEls) el.style.opacity = t > INTRO.readyAt || el === statusEl ? fadeHero : "";
+
+  // 结尾出现时，星图淡出
+  const outroTop = outro.getBoundingClientRect().top;
+  const chartA = clamp((outroTop - H * .3) / (H * .4));
+  document.body.classList.toggle("atlas-on", p > .92 && chartA > .5);
+  document.body.classList.toggle("past-hero", p > .9);
+
+  ctx.clearRect(0, 0, W, H);
+  drawFx(now, t, fadeHero);
+  drawBg(now);
+
+  // 名字：开场是星点聚成，然后凝固成实心字；往下滑又碎成星点，飞到星图上
+  const solid = clamp((t - INTRO.converge) / INTRO.solid);
+  const dissolve = clamp(p / .1);
+  const move = easeInOut(clamp((p - .06) / .74));
+  drawName(solid * (1 - dissolve));
+  const B = nameCenter();
+  for (const q of parts) {
+    const k = easeOutExpo(clamp((t - q.delay) / 1000));
+    let x = bez(B.x, B.x + Math.cos(q.ca) * q.cf, q.gx, k), y = bez(B.y, B.y + Math.sin(q.ca) * q.cf, q.gy, k);
+    let a = clamp((t - q.delay) / 260) * (1 - solid * .92);   // 凝固后星点几乎隐去
+    a = Math.max(a, dissolve);                                 // 下滑：重新变回星点
+    let size = 1.5, col = q.gold ? ACCENT : "#efeae0";
+    if (move > 0) {
+      let tx, ty;
+      if (q.target) { const P = starPos(q.target); tx = P.x; ty = P.y; size = 1.8; }
+      else {        // 其余的落到年轮上，名字就变成了一圈圈年轮
+        const r = F.R * radFrac(q.ring) * view.s;
+        tx = F.cx + view.tx + Math.cos(q.ringAng) * r; ty = F.cy + view.ty + Math.sin(q.ringAng) * r;
+      }
+      const dx = tx - x, dy = ty - y;
+      const cx = (x + tx) / 2 - dy * q.bend, cy = (y + ty) / 2 + dx * q.bend;   // 飞成一条弧线
+      x = bez(x, cx, tx, move); y = bez(y, cy, ty, move);
+      if (q.target) { a *= 1 - clamp((p - .82) / .18); if (move > .5) col = KINDS[q.target.kind].color; }
+      else { a *= .75 * (1 - clamp((p - .72) / .26)); size = 1.2; }   // 年轮画出来后，星点隐去
+    }
+    if (a <= .01) continue;
+    ctx.fillStyle = rgba(col, a);
+    ctx.fillRect(x - size / 2, y - size / 2, size, size);
+  }
+}
+
+// ══════════════ 流星：开场 / 首屏提示 / 转场 ══════════════
+// 一颗直线飞的流星：(x, y) 是星头，(ux, uy) 是飞行方向，尾巴拖在反方向
+function meteor(x, y, ux, uy, len, a, w = 2) {
+  if (a <= .01) return;
+  const g = fx.createLinearGradient(x - ux * len, y - uy * len, x, y);
+  g.addColorStop(0, rgba(ACCENT, 0)); g.addColorStop(.7, rgba(ACCENT, .45 * a)); g.addColorStop(1, `rgba(255,248,232,${a})`);
+  fx.strokeStyle = g; fx.lineWidth = w; fx.lineCap = "round";
+  fx.beginPath(); fx.moveTo(x - ux * len, y - uy * len); fx.lineTo(x, y); fx.stroke();
+  head(x, y, a, w);
+}
+function head(x, y, a, w) {
+  const glow = fx.createRadialGradient(x, y, 0, x, y, w * 7);
+  glow.addColorStop(0, rgba(ACCENT, .6 * a)); glow.addColorStop(1, rgba(ACCENT, 0));
+  fx.fillStyle = glow; fx.beginPath(); fx.arc(x, y, w * 7, 0, 6.283); fx.fill();
+  fx.fillStyle = `rgba(255,250,240,${a})`; fx.beginPath(); fx.arc(x, y, w * 1.1, 0, 6.283); fx.fill();
+}
+// 撞上时的一圈闪光
+function flash(x, y, k, rMax = 90) {
+  if (k <= 0 || k >= 1) return;
+  fx.strokeStyle = rgba(ACCENT, (1 - k) * .9); fx.lineWidth = 1.5;
+  fx.beginPath(); fx.arc(x, y, 6 + easeOutExpo(k) * rMax, 0, 6.283); fx.stroke();
+  const g = fx.createRadialGradient(x, y, 0, x, y, 40);
+  g.addColorStop(0, `rgba(255,250,240,${(1 - k) * .8})`); g.addColorStop(1, rgba(ACCENT, 0));
+  fx.fillStyle = g; fx.beginPath(); fx.arc(x, y, 40, 0, 6.283); fx.fill();
+}
+const cue = $(".bc");
+function drawFx(now, t, fadeHero) {
+  fx.clearRect(0, 0, W, H);
+  if (REDUCED) return;
+  const B = nameCenter();
+  // 1. 开场：从右上方斜着划进来，撞在名字中间
+  if (t >= 0 && t < INTRO.meteor + 600) {
+    const S = { x: B.x + W * .5, y: B.y - H * .62 }, d = Math.hypot(B.x - S.x, B.y - S.y);
+    const ux = (B.x - S.x) / d, uy = (B.y - S.y) / d;
+    if (t < INTRO.meteor) {
+      const k = easeIn(t / INTRO.meteor);
+      meteor(lerp(S.x, B.x, k), lerp(S.y, B.y, k), ux, uy, 60 + 160 * k, 1, 2.4);
+    }
+    flash(B.x, B.y, (t - INTRO.meteor) / 600, 120);
+  }
+  // 2. 首屏：SCROLL TO EXPLORE 下面，每隔一会儿落下一颗流星，落出屏幕底部
+  if (cue && document.body.classList.contains("ready") && fadeHero > 0) {
+    const r = cue.getBoundingClientRect();
+    const c = ((now - introStart) % 2600) / 1300;
+    if (c < 1) {
+      const k = easeIn(c), y0 = r.bottom + 10, y = lerp(y0, H + 100, k);
+      meteor(W / 2, y, 0, 1, Math.min(90, 20 + 90 * k, y - y0 + 4), fadeHero * (1 - k * .3), 2);
+    }
+  }
+  // 3. 转场：一颗流星从右上方冲下来，落进星图中心（“我”），落点闪一下
+  if (ENTRIES.length && p > .2 && p < .9) {
+    const C = { x: F.cx, y: F.cy }, S = { x: W * .96, y: -H * .06 };
+    const k = clamp((p - .24) / .36), d = Math.hypot(C.x - S.x, C.y - S.y);
+    if (k > 0 && k < 1) { const e = easeIn(k); meteor(lerp(S.x, C.x, e), lerp(S.y, C.y, e), (C.x - S.x) / d, (C.y - S.y) / d, 80 + 140 * e, 1, 2.2); }
+    flash(C.x, C.y, (p - .6) / .26, 70);
+  }
+}
+
+// ══════════════ 滚动 ══════════════
+const hero = $("#hero");
+const groups = $$(".group");
+let activeKind = null;     // 当前浏览到的分组（第 5 块的星图联动用）
+function onScroll() {
+  pTarget = clamp(scrollY / Math.max(1, hero.offsetHeight - innerHeight));
+  if (scrollY > 4) skipIntro();
+  activeKind = null;
+  for (const g of groups) {
+    const r = g.getBoundingClientRect();
+    if (r.top < H * .55 && r.bottom > H * .45) activeKind = g.dataset.kind;
+  }
+  if (pTarget < .9) activeKind = null;
+  // 右侧刻度：当前在哪个板块
+  const here = mainStops().filter(s => s.y <= scrollY + innerHeight * .3).pop();
+  stepBtns.forEach(b => b.classList.toggle("on", !!here && b.dataset.name === here.name));
+  moveComet(here && stepBtns.find(b => b.dataset.name === here.name));
+}
+addEventListener("scroll", onScroll, { passive: true });
+hero.addEventListener("click", skipIntro);
+
+// ══════════════ 一步一屏：滑一下就到下一个板块 ══════════════
+// 停靠点：首屏 → 星图开篇 → 每个经历分组 → 结尾。一个板块比一屏还高（比如展开了某条经历），
+// 就在板块中间每隔大半屏多加一个停靠点，不会跳过内容。
+const docTop = el => el.getBoundingClientRect().top + scrollY;
+const mobileGap = () => (innerWidth < 900 ? innerHeight * .43 : 0);   // 手机上顶部那一条是星图
+function mainStops() {
+  const max = document.documentElement.scrollHeight - innerHeight;
+  const marks = [{ y: 0, name: "HOME" }];
+  if (ENTRIES.length) marks.push({ y: docTop($("#intro")) - mobileGap(), name: "ATLAS" });
+  groups.forEach(g => marks.push({ y: docTop(g) - mobileGap(), name: KINDS[g.dataset.kind].en }));
+  marks.push({ y: docTop(outro), name: "CONTACT" });
+  marks.forEach(m => { m.y = Math.round(clamp(m.y, 0, max)); });
+  return marks;
+}
+function allStops() {
+  const vh = innerHeight, max = document.documentElement.scrollHeight - vh;
+  const marks = mainStops(), out = [];
+  marks.forEach((m, i) => {
+    out.push(m);
+    if (m.name === "HOME") return;                       // 首屏到星图之间是转场，不停
+    const next = i + 1 < marks.length ? marks[i + 1].y : max;
+    for (let y = m.y + vh * .8; y < next - vh * .25; y += vh * .8) out.push({ y: Math.round(y), name: m.name });
+  });
+  if (out[out.length - 1].y < max - 4) out.push({ y: max, name: "CONTACT" });
+  return out;
+}
+
+let anim = null, cooldown = false;
+// y 可以是数字，也可以是函数（目标位置会变时用，比如上面一行正在收起）
+function animateTo(y, dur, tries = 0) {
+  const target = typeof y === "function" ? y : () => y;
+  const from = scrollY, dist = target() - from;
+  if (Math.abs(dist) < 2) return;
+  if (dur == null) dur = clamp(520 + Math.abs(dist) / innerHeight * 260, 700, 1300);
+  if (REDUCED) dur = Math.min(dur, 350);                // 减少动画：不瞬移（会迷失位置），只是快一点
+  const me = {}, t0 = performance.now();
+  anim = me;
+  (function step(now) {
+    if (anim !== me) return;                             // 被新的动画接替了
+    const k = clamp((now - t0) / dur);
+    scrollTo(0, from + (target() - from) * easeInOut(k));
+    if (k < 1) return requestAnimationFrame(step);
+    // 结束时目标还在变（比如上面那行还没收完），再补一小段
+    if (Math.abs(target() - scrollY) > 2 && tries < 3) { anim = null; return animateTo(y, 300, tries + 1); }
+    anim = null; cooldown = true;
+  })(t0);
+}
+// 往下 / 往上走一站；首屏和星图之间的转场慢一点（2 秒），让它完整播完
+function go(dir) {
+  const cur = scrollY, list = allStops();
+  const target = dir > 0 ? list.find(s => s.y > cur + 4) : [...list].reverse().find(s => s.y < cur - 4);
+  if (!target) return;
+  const crossHero = (cur < 4 && dir > 0) || target.y === 0;
+  // 离开展开的经历所在的分组时，自动收起它。收起会让下面的内容往上挪，所以目标位置按板块名实时去找
+  const sel = ENTRIES.find(e => e.id === selId);
+  if (sel && KINDS[sel.kind].en !== target.name) {
+    const isMain = mainStops().some(s => s.name === target.name && Math.abs(s.y - target.y) < 2);
+    select(null);
+    if (isMain) return animateTo(() => mainStops().find(s => s.name === target.name).y, crossHero ? 2000 : undefined);
+  }
+  animateTo(target.y, crossHero ? 2000 : undefined);
+}
+function jumpTo(name) {
+  const s = mainStops().find(x => x.name === name);
+  if (s) animateTo(s.y, (scrollY < 4 || s.y === 0) ? 2000 : undefined);
+}
+const atEnd = () => scrollY >= document.documentElement.scrollHeight - innerHeight - 4;
+
+// 滚轮 / 触控板：一次手势只走一站。触控板松手后还会“惯性”地发来一串事件，间隔很短，忽略掉
+let lastWheel = 0;
+addEventListener("wheel", e => {
+  if (e.ctrlKey) return;                                  // 双指缩放，不管
+  e.preventDefault();
+  if (lb.classList.contains("show")) return;
+  skipIntro();
+  const now = performance.now(), gap = now - lastWheel;
+  lastWheel = now;
+  if (anim) return;
+  if (cooldown && gap < 180) return;
+  cooldown = false;
+  if (Math.abs(e.deltaY) < 3) return;
+  if (e.deltaY > 0 && atEnd()) return;
+  go(Math.sign(e.deltaY));
+}, { passive: false });
+
+// 键盘：↑↓ / PageUp / PageDown / 空格 / Home / End
+addEventListener("keydown", e => {
+  skipIntro();
+  if (e.key === "Escape") { closeLightbox(); select(null); return; }
+  if (lb.classList.contains("show")) return;
+  const dir = { ArrowDown: 1, PageDown: 1, " ": e.shiftKey ? -1 : 1, ArrowUp: -1, PageUp: -1 }[e.key];
+  if (dir) {
+    if (e.key === " " && e.target.closest("button, a")) return;   // 空格按在按钮上是“点击”
+    e.preventDefault();
+    if (!anim && !(dir > 0 && atEnd())) go(dir);
+  } else if (e.key === "Home") { e.preventDefault(); animateTo(0, 2000); }
+  else if (e.key === "End") { e.preventDefault(); animateTo(document.documentElement.scrollHeight - innerHeight); }
+});
+
+// 手机：上下划一下走一站（两根手指是在缩放，不拦）
+let touchY = null;
+addEventListener("touchstart", e => {
+  touchY = e.touches.length === 1 ? e.touches[0].clientY : null;
+  skipIntro();
+}, { passive: true });
+addEventListener("touchmove", e => {
+  if (e.touches.length > 1) { touchY = null; return; }
+  if (touchY !== null && !lb.classList.contains("show")) e.preventDefault();
+}, { passive: false });
+addEventListener("touchend", e => {
+  if (touchY === null) return;
+  const dy = touchY - e.changedTouches[0].clientY;
+  touchY = null;
+  if (Math.abs(dy) > 40 && !anim) go(Math.sign(dy));
+});
+
+// 右侧刻度和开篇页的类型目录
+const stepsEl = $("#steps");
+stepsEl.innerHTML = mainStops().map(s => `<button type="button" data-name="${s.name}"><span>${s.name}</span><i></i></button>`).join("");
+const stepBtns = $$("button", stepsEl);
+const comet = document.createElement("span");
+comet.className = "comet"; stepsEl.appendChild(comet);
+let cometBtn = null, cometTimer = 0;
+function moveComet(btn) {
+  if (!btn || btn === cometBtn) return;
+  const top = btn.offsetTop + btn.offsetHeight / 2;
+  if (cometBtn) {                       // 第一次只是放好位置，不拖尾巴
+    comet.classList.toggle("up", top < parseFloat(comet.style.top));
+    comet.classList.add("moving");
+    clearTimeout(cometTimer);
+    cometTimer = setTimeout(() => comet.classList.remove("moving"), 820);
+  }
+  comet.style.top = top + "px";
+  cometBtn = btn;
+}
+stepBtns.forEach(b => b.addEventListener("click", () => jumpTo(b.dataset.name)));
+$$("[data-go]").forEach(a => a.addEventListener("click", ev => { ev.preventDefault(); jumpTo(KINDS[a.dataset.go].en); }));
+
+// 经历一行行滑进来
+const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } }), { rootMargin: "0px 0px -8% 0px" });
+$$(".row").forEach(r => io.observe(r));
+
+// ══════════════ 经历：悬停预览 / 点击展开 ══════════════
+let selId = null;
+const peek = $("#peek"), peekImg = $("img", peek);
+$$(".row").forEach(row => {
+  const id = +row.dataset.id, e = ENTRIES.find(x => x.id === id);
+  const head = $(".row-head", row);
+  const img = e.files.find(f => f.image);
+  head.addEventListener("mouseenter", () => {
+    if (img && !row.classList.contains("open")) { peekImg.src = img.path; peek.classList.add("show"); }
+  });
+  head.addEventListener("mouseleave", () => peek.classList.remove("show"));
+  // 预览图跟着鼠标，但不越过日期那一栏（日期一直看得见）
+  head.addEventListener("mousemove", ev => {
+    const limit = $(".side", row).getBoundingClientRect().left - 110;
+    peek.style.left = Math.min(ev.clientX + 120, limit) + "px"; peek.style.top = ev.clientY - 10 + "px";
+  });
+  head.addEventListener("click", () => { peek.classList.remove("show"); select(row.classList.contains("open") ? null : id); });
+});
+
+function select(id, far = false) {
+  $$(".row.open").forEach(r => { r.classList.remove("open"); $(".row-head", r).setAttribute("aria-expanded", "false"); });
+  selId = id;
+  const e = ENTRIES.find(x => x.id === id);
+  if (!e) { setHash(""); return; }
+  const row = $(`#exp-${e.no}`);
+  row.classList.add("open"); $(".row-head", row).setAttribute("aria-expanded", "true");
+  setHash(`#exp-${e.no}`);   // 网址带上这一条，方便单独分享
+  animateTo(() => revealY(row, far), far ? 1100 : 800);
+}
+// 展开一行后滚到哪：能不动就不动；放不下时只滚到刚好放下，而且尽量让这一组的大标题留在屏幕上。
+// 从别处跳过来（far = true）时，这一行可能在屏幕外，就以“标题在顶上”为起点
+function revealY(row, far) {
+  const vh = innerHeight, max = document.documentElement.scrollHeight - vh;
+  const topGap = innerWidth < 900 ? vh * .46 : vh * .08;          // 手机顶部被星图那一条挡住
+  const head = $(".row-head", row), inner = $(".inner", row);
+  const rowTop = docTop(row), rowBottom = rowTop + head.offsetHeight + inner.scrollHeight;   // 按展开后的高度算
+  const headY = docTop($(".gh", row.closest(".group"))) - topGap;
+  const minY = rowBottom - vh * .92;        // 再往上，这一行的底就看不到
+  const maxY = rowTop - topGap;             // 再往下，这一行的头就被盖住
+  let y = far ? headY : scrollY;
+  y = Math.min(Math.max(y, minY), maxY);
+  return clamp(y, 0, max);
+}
+// 改网址里的 #锚点，不新增历史记录（有的打开方式不允许，失败就算了）
+function setHash(h) {
+  try { history.replaceState(null, "", h || location.href.split("#")[0]); } catch (err) { /* 忽略 */ }
+}
+
+// ══════════════ 大图浏览 ══════════════
+const lb = $("#lightbox");
+$$(".fig img").forEach(img => img.addEventListener("click", ev => {
+  ev.preventDefault(); ev.stopPropagation();
+  $("img", lb).src = img.src; $(".cap", lb).textContent = img.dataset.cap + "　　ESC / 点击关闭";
+  lb.classList.add("show");
+}));
+function closeLightbox() { lb.classList.remove("show"); }
+lb.addEventListener("click", closeLightbox);
+
+// ══════════════ 启动 ══════════════
+// 大标题字号按栏宽收一收：COMPETITIONS 这种长词在窄一点的屏幕上会顶出去
+const atlasEl = $("#atlas");
+function fitHeads() {
+  const cs = getComputedStyle(atlasEl);
+  const colW = atlasEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  $$(".intro h2, .gh-en").forEach(el => {
+    el.style.fontSize = "";
+    const w = el.getBoundingClientRect().width, avail = colW - (el.classList.contains("gh-en") ? 0 : 4);
+    if (w > avail) el.style.fontSize = parseFloat(getComputedStyle(el).fontSize) * avail / w + "px";
+  });
+}
+function start() {
+  history.scrollRestoration = "manual";
+  scrollTo(0, 0);
+  addEventListener("resize", () => { fitHeads(); resize(); onScroll(); });
+  fitHeads();
+  resize();
+  onScroll();
+  introStart = performance.now();
+  if (REDUCED) skipIntro();
+  // 网址里带着 #exp-07 打开时：跳过开场，直接滚到那一条并展开
+  if (/^#exp-\d+$/.test(location.hash)) {
+    const e = ENTRIES.find(x => x.no === location.hash.slice(5));
+    if (e) { skipIntro(); setTimeout(() => select(e.id, true), 80); }
+  }
+  requestAnimationFrame(frame);
+}
+// 名字是画在画布上的，要等英文字体加载好再排版；字体出问题时最多等 1.5 秒
+let started = false;
+const go1 = () => { if (!started) { started = true; start(); } };
+document.fonts.load(`700 100px "Site Display"`).then(go1, go1);
+setTimeout(go1, 1500);
+})();
