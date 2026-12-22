@@ -8,7 +8,7 @@
 </div>
 
 {# 顶部汇总：网站上会出现什么，还缺什么 #}
-<section class="card site-summary">
+<section class="card site-card site-summary">
   <div class="summary-actions">
     <a class="btn primary" href="/site/preview/" target="_blank" rel="noopener">生成并预览网站 ↗</a>
     <span class="muted small">每次打开预览都会按当前内容重新生成，文件在 data/site/</span>
@@ -23,7 +23,7 @@
   {% for w in summary.warnings %}<div class="notice small-notice">⚠ {{ w }}</div>{% endfor %}
 </section>
 
-<section class="card" id="publish">
+<section class="card site-card" id="publish">
   <div class="section-head">
     <h2>🚀 发布</h2>
     {% if state.last_published_at %}<span class="muted small">上次发布：{{ state.last_published_at.strftime('%Y-%m-%d %H:%M') }}{% if site_url %} · <a href="{{ site_url }}" target="_blank" rel="noopener">{{ site_url }}</a>{% endif %}</span>
@@ -45,7 +45,7 @@
   <div class="form-actions"><a class="btn primary" href="/site/publish">检查并发布 →</a></div>
 </section>
 
-<section class="card">
+<section class="card site-card">
   <div class="section-head">
     <h2>个人资料</h2>
     <span class="public-hint">这里填的内容都会公开显示在网站上</span>
@@ -85,7 +85,7 @@
   </form>
 </section>
 
-<section class="card">
+<section class="card site-card">
   <div class="section-head">
     <h2>公开内容总览</h2>
     <div class="view-toggle">
