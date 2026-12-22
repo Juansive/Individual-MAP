@@ -34,6 +34,7 @@ GRAPH_ASSETS = {
     "assets/graph.css": STATIC_DIR / "graph.css",
 }
 KEEP = {".git"}  # 重新生成时保留的东西
+MAX_RELATED = 6  # 网站星图上，选中一条经历时最多连几条弧线（再多就看不清了）
 # 网站上每种经历类型的英文组名（新设计里组名用超大英文字）
 KIND_EN = {
     "education": "EDUCATION", "internship": "EXPERIENCE", "project": "PROJECTS", "competition": "COMPETITIONS",
@@ -125,6 +126,7 @@ def page_data(data: SiteData) -> dict:
     """
     p = data.profile
     kinds, entries = [], []
+    numbers = {}  # 星图节点 id（entry:数据库id）→ 网站上的编号
     for kind_key, (kind, group) in zip(_section_keys(data), data.sections):
         kinds.append({"key": kind_key, "cn": kind.label, "en": KIND_EN.get(kind_key, "OTHERS"),
                       "color": kind.color, "count": len(group)})
@@ -132,6 +134,7 @@ def page_data(data: SiteData) -> dict:
             e = it.entry
             style = (e.featured_style or default_featured_style(e.kind)) if e.featured else ""
             no = len(entries) + 1
+            numbers[f"entry:{e.id}"] = no
             entries.append({
                 "id": no, "no": f"{no:02d}", "kind": kind_key,
                 "title": e.title, "org": e.org, "role": e.role, "level": e.level,
@@ -142,6 +145,10 @@ def page_data(data: SiteData) -> dict:
                 "skills": [s.name for s in e.skills],
                 "files": [{"path": f.path, "name": f.name, "image": f.is_image} for f in it.files],
             })
+    links = [(numbers[l["source"]], numbers[l["target"]], l["outLabel"], l["inLabel"])
+             for l in data.graph["links"] if l["type"] == "relation"]
+    for e in entries:
+        e["rel"] = _related(e, entries, links)
     starts = {int(e["start"][:4]) for e in entries if e["start"][:4].isdigit()}
     # 邮箱拆成两半，页面上用脚本拼起来，不让爬虫直接从源码里抓到完整地址
     local, _, domain = p.email.partition("@")
@@ -161,6 +168,28 @@ def page_data(data: SiteData) -> dict:
         "year": data.built_at.year,
         "updated": data.built_at.strftime("%Y-%m-%d"),
     }
+
+
+def _related(entry: dict, entries: list[dict], links: list[tuple]) -> list[dict]:
+    """和这条经历相关的其他公开经历：[{id: 编号, why: 弧线上写的字}]，最多 MAX_RELATED 条。
+
+    手动连的关联排最前，其次是同一个机构，最后是有共同技能的（共同技能多的在前）。
+    """
+    found: dict[int, str] = {}
+    for source, target, out_label, in_label in links:
+        if source == entry["id"]:
+            found.setdefault(target, out_label)
+        elif target == entry["id"]:
+            found.setdefault(source, in_label)
+    others = [o for o in entries if o["id"] != entry["id"]]
+    for o in others:
+        if entry["org"] and o["org"] == entry["org"]:
+            found.setdefault(o["id"], entry["org"])
+    shared = [(o["id"], [s for s in entry["skills"] if s in o["skills"]]) for o in others]
+    for other_id, names in sorted(shared, key=lambda x: -len(x[1])):
+        if names:
+            found.setdefault(other_id, names[0])
+    return [{"id": i, "why": why} for i, why in list(found.items())[:MAX_RELATED]]
 
 
 def _date_en(start: str, end: str) -> str:

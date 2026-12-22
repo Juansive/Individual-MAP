@@ -189,3 +189,25 @@ def test_new_page_layout(client, make_entry):
     assert 'id="exp-01"' in html and 'id="exp-02"' in html
     assert '<script type="application/json" id="page-data">' in html and "assets/site.js" in files
     assert "xm@example.com" not in html and "data-mail" in html
+
+
+def test_page_data_related(client, make_entry):
+    """相关经历：手动关联 > 同一机构 > 共同技能；机构都没填不算相关；没公开的不出现。"""
+    def add(title, **fields):
+        eid = make_entry(kind="project", title=title, **fields)
+        client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+        return eid
+
+    a = add("甲", start="2026-05", org="某大学", skills="Python, SQL")
+    add("乙", start="2026-04", org="某大学")
+    add("丙", start="2026-03", skills="SQL")
+    d = add("丁", start="2026-02")
+    add("戊", start="2026-01")
+    hidden = make_entry(kind="project", title="没公开的", org="某大学", skills="Python")
+    client.post(f"/entries/{a}/links", data={"relation": "produced", "target_id": str(d)})
+    client.post(f"/entries/{a}/links", data={"relation": "produced", "target_id": str(hidden)})
+
+    rel = {e["title"]: e["rel"] for e in page()["entries"]}
+    assert rel["甲"] == [{"id": 4, "why": "产出"}, {"id": 2, "why": "某大学"}, {"id": 3, "why": "SQL"}]
+    assert rel["丁"] == [{"id": 1, "why": "来自"}]
+    assert rel["戊"] == []

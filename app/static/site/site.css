@@ -239,7 +239,7 @@ footer { display: flex; justify-content: space-between; align-items: flex-end; g
   .js .atlas { padding-top: 46vh; }
   /* 顶部一条不透明的底，星图画布浮在列表上面，列表滚上来就藏到底下 */
   .shade { position: fixed; left: 0; right: 0; top: 0; height: 44vh; z-index: 2; pointer-events: none; background: linear-gradient(var(--bg) 88%, transparent); opacity: 0; transition: opacity .5s; }
-  .atlas-on .shade { opacity: 1; }
+  .atlas-on .shade { opacity: 1; pointer-events: auto; }   /* 接住点击：点星图时不会点到藏在底下的列表 */
   .atlas-on #sky { z-index: 3; pointer-events: none; }
   .row-head { grid-template-columns: 52px 1fr; padding: 24px 0 22px; }
   .side { margin-left: 0; }
