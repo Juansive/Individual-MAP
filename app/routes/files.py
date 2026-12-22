@@ -1,6 +1,7 @@
-"""证明文件：查看、上传到条目、归类、删除、在资源管理器中显示。"""
+"""证明文件：查看、上传到条目、归类、删除、在资源管理器（Mac 是访达）中显示。"""
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -71,10 +72,12 @@ async def delete_file(request: Request, att_id: int, session: Session = Depends(
 
 @router.post("/files/{att_id}/reveal")
 async def reveal(request: Request, att_id: int, session: Session = Depends(get_session)):
-    """在 Windows 资源管理器里定位到这个文件。"""
+    """在资源管理器（Mac 是访达）里定位到这个文件。"""
     form = await request.form()
     att = get_or_404(session, Attachment, att_id)
     path = vault.file_path(att)
     if os.name == "nt" and path.exists():
         subprocess.Popen(["explorer", "/select,", str(path)])
+    elif sys.platform == "darwin" and path.exists():
+        subprocess.Popen(["open", "-R", str(path)])
     return redirect(back_to(form))

@@ -1,5 +1,7 @@
 """导出与备份：Markdown 导出（方便贴给 AI 或写简历），整库 zip 备份。"""
 import os
+import subprocess
+import sys
 from datetime import datetime
 from urllib.parse import quote
 
@@ -95,4 +97,6 @@ def organize_vault(session: Session = Depends(get_session)):
 def open_vault():
     if os.name == "nt":
         os.startfile(VAULT_DIR)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(VAULT_DIR)])
     return redirect("/export")

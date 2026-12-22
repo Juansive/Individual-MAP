@@ -225,7 +225,9 @@ data/vault/
 
 Windows 下双击 `start.bat`：首次运行会自动创建虚拟环境并安装依赖，然后打开浏览器 http://127.0.0.1:8765 。
 
-手动启动：
+Mac 下双击 `start.command`，作用一样。第一次打开如果提示“无法验证开发者”，到「系统设置 → 隐私与安全性」往下翻，点「仍要打开」；提示没有权限的话，在终端进入本文件夹运行 `bash start.command`。
+
+手动启动（Windows；Mac 把 `python` 换成 `python3`，`.venv\Scripts\python.exe` 换成 `.venv/bin/python`）：
 
 ```bash
 python -m venv .venv
@@ -292,6 +294,7 @@ docs/交接文档.md   开发交接文档：架构、实现要点、测试方法
 docs/images/       本页截图（示例数据）
 run.py             启动入口（自动打开浏览器）
 start.bat          Windows 一键启动
+start.command      Mac 一键启动
 ```
 
 ## 路线图
