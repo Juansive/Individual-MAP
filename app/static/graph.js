@@ -2053,7 +2053,7 @@ stars.deep.add(makeMilkyWay(), makeFarNebulae());
 stars.sky.add(stars.deep);
 
 // ---------------------------------------------------------------- 背景：流星和稀有彩蛋
-// 流星每 20~40 秒一颗，又小又淡。彩蛋几分钟才出现一种：飞船、长尾彗星、超新星、星鲸，轮完一遍才会重复。
+// 流星每 20~40 秒一颗，又小又淡。彩蛋几分钟才出现一种（见 EGGS），轮完一遍才会重复。
 // 网址加上 ?eggs（/graph?eggs）会一个接一个地播，方便看效果。
 
 const METEOR_EVERY = [20, 40];      // 秒
@@ -2180,20 +2180,33 @@ function shipModel(name) {
 }
 
 function shipEgg() {
-  const names = Object.keys(window.IMAP_SHIPS || {});
-  if (!names.length) return cometEgg();  // 模型文件没加载到
-  const { data, geometry, material, lights } = shipModel(names[Math.floor(Math.random() * names.length)]);
   const side = Math.random() < 0.5 ? 1 : -1;  // 1：从左往右
   const y = -0.1 + Math.random() * 0.75;
   // 由近飞向远（或反过来），不是贴着屏幕平移
   const near = Math.random() < 0.5 ? [0.8, 1.25] : [1.25, 0.8];
   const from = skyPoint(-1.3 * side, y, SKY_DIST * near[0]);
   const to = skyPoint(1.3 * side, y + (Math.random() - 0.5) * 0.3, SKY_DIST * near[1]);
+  flyShip(from, to, 24);
+}
+
+// 一艘随机的飞船从 from 飞到 to，用 life 秒。
+// gate：从虫洞里钻出来时用，虫洞在 from，还没穿过洞口的部分看不见（用裁剪面切掉）
+function flyShip(from, to, life, gate = false) {
+  const names = Object.keys(window.IMAP_SHIPS || {});
+  if (!names.length) return;  // 模型文件没加载到
+  const { data, geometry, material: base, lights } = shipModel(names[Math.floor(Math.random() * names.length)]);
+  const material = gate ? base.clone() : base;
+  const cut = new THREE.Plane();
+  if (gate) {
+    Graph.renderer().localClippingEnabled = true;
+    material.clippingPlanes = [cut];
+  }
 
   const ship = new THREE.Group();
   ship.scale.setScalar(data.scale);
   const windows = new THREE.Points(lights, new THREE.PointsMaterial(additive({
     size: 3.4, map: GLOW_TEXTURE, color: "#ffe2a8", opacity: 0.8, fog: false,
+    clippingPlanes: gate ? [cut] : null,
   })));
   ship.add(new THREE.Mesh(geometry, material), windows);
   ship.traverse((o) => { o.raycast = noRaycast; });
@@ -2208,12 +2221,16 @@ function shipEgg() {
   const up = skyUp(ahead);
   const basis = new THREE.Matrix4();
   const bankUp = new THREE.Vector3();
-  const life = 24;
+  const start = gate ? from.clone().addScaledVector(ahead, -data.scale * data.span) : from;  // 船头正好在洞口里
   let t = 0;
   skyEvents.push((dt) => {
     t += dt;
     const k = Math.min(1, t / life);
-    ship.position.lerpVectors(from, to, k).addScaledVector(up, Math.sin(t * 0.7) * 3);
+    ship.position.lerpVectors(start, to, k).addScaledVector(up, gate ? 0 : Math.sin(t * 0.7) * 3);
+    if (gate) {
+      stars.events.updateMatrixWorld();
+      cut.setFromNormalAndCoplanarPoint(ahead, from.clone().applyMatrix4(stars.events.matrixWorld));
+    }
     // 侧过身把船背露给镜头，再随着起伏轻轻左右晃
     const facing = ship.position.clone().negate().normalize();
     facing.addScaledVector(ahead, -facing.dot(ahead)).normalize();
@@ -2222,16 +2239,21 @@ function shipEgg() {
     basis.makeBasis(new THREE.Vector3().crossVectors(bankUp, ahead), bankUp, ahead);
     ship.quaternion.setFromRotationMatrix(basis);
     const angle = screenAngle(ship.position, ahead);
-    flames.forEach(({ at, trail, glow }, i) => {
+    flames.forEach(({ at, r, trail, glow }, i) => {
       glow.position.copy(at).multiplyScalar(data.scale).applyQuaternion(ship.quaternion).add(ship.position);
       trail.position.copy(glow.position);
       trail.material.rotation = angle;
       glow.material.opacity = 0.62 + 0.12 * Math.sin(t * 17 + i * 2);
       trail.material.opacity = 0.26 + 0.04 * Math.sin(t * 13 + i);
+      if (!gate) return;
+      const out = glow.position.clone().sub(from).dot(ahead);  // 引擎穿过洞口多远：尾焰跟着慢慢拉长
+      glow.visible = trail.visible = out > 0;
+      trail.scale.x = Math.min(r * data.scale * 13, Math.max(1, out * 0.8));
     });
     if (k < 1) return true;
     stars.events.remove(ship);  // 模型和贴图留着，下次再用
     windows.material.dispose();
+    if (gate) material.dispose();
     dropSky(...flames.flatMap((f) => [f.trail, f.glow]));
     return false;
   });
@@ -2386,7 +2408,219 @@ function whaleEgg() {
   });
 }
 
-const EGGS = { ship: shipEgg, comet: cometEgg, supernova: supernovaEgg, whale: whaleEgg };
+// 虫洞：空间拧开一个旋涡，飞船从里面钻出来，然后合上
+function wormholeEgg() {
+  const side = Math.random() < 0.5 ? 1 : -1;
+  const y = 0.1 + Math.random() * 0.5;
+  const from = skyPoint(-0.5 * side, y, SKY_DIST * 1.35);
+  const to = skyPoint(1.45 * side, y - 0.35 + Math.random() * 0.3, SKY_DIST * 0.62);  // 斜着朝镜头这边飞
+  const ahead = to.clone().sub(from).normalize();
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { time: { value: 0 }, open: { value: 0 } },
+    vertexShader: "varying vec2 p; void main() { p = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `
+      varying vec2 p;
+      uniform float time, open;
+      void main() {
+        float r = length(p);
+        if (r > 1.0) discard;
+        float a = atan(p.y, p.x);
+        float turn = log(r + 0.03) * 3.2 + time * 0.9;             // 越靠里拧得越紧
+        float arms = 0.5 + 0.5 * sin(a * 3.0 + turn * 2.0);
+        float fine = 0.5 + 0.5 * sin(a * 7.0 - turn * 3.1 + 1.7);
+        float rim = exp(-pow((r - 0.5) / 0.07, 2.0));              // 洞口亮边
+        float veil = smoothstep(1.0, 0.5, r) * smoothstep(0.36, 0.56, r);  // 洞口外面被卷进来的光
+        float deep = smoothstep(0.5, 0.1, r);                      // 洞里面：越深越黑
+        vec3 cool = vec3(0.30, 0.48, 1.0), warm = vec3(0.72, 0.42, 1.0);
+        vec3 color = mix(cool, warm, arms) * (veil * (0.05 + 0.27 * arms * fine) + rim * (0.2 + 0.2 * fine));
+        color += cool * (1.0 - deep) * step(r, 0.5) * 0.16 * arms;
+        float alpha = clamp(max(max(color.r, color.b) * 1.2, step(r, 0.5) * 0.92), 0.0, 1.0);
+        gl_FragColor = vec4(color / max(alpha, 0.001), alpha * open);
+      }`,
+  });
+  const hole = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+  hole.position.copy(from);
+  hole.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), ahead);  // 洞口正对着飞船出来的方向
+  hole.renderOrder = -6;
+  hole.raycast = noRaycast;
+  stars.events.add(hole);
+  const life = 15, size = 215;
+  let t = 0, sent = false;
+  skyEvents.push((dt) => {
+    t += dt;
+    const grow = Math.min(1, t / 2.2), shut = Math.min(1, Math.max(0, (life - t) / 1.8));
+    const open = easeOutBack(grow) * shut ** 2;
+    material.uniforms.time.value = t;
+    material.uniforms.open.value = Math.min(1, grow * 2) * shut;
+    hole.scale.setScalar(Math.max(0.01, size * open));
+    if (!sent && t > 2.4) {
+      sent = true;
+      flyShip(from, to, 21, true);
+    }
+    if (t < life) return true;
+    dropSky(hole);
+    return false;
+  });
+}
+
+// 星座：几颗远星依次亮起，连成图案，停一会儿再散掉。坐标大致照真实星座画，单位是图案的一半宽
+const CONSTELLATIONS = [
+  { stars: [[-1, 0.42], [-0.62, 0.5], [-0.34, 0.3], [0, 0.12], [0.1, -0.3], [0.72, -0.36], [0.82, 0.1]],            // 北斗七星
+    lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 3]] },
+  { stars: [[-0.45, 0.85], [0.4, 0.75], [-0.14, 0.05], [0, 0], [0.14, -0.05], [-0.36, -0.8], [0.48, -0.75], [0.02, 1.08]],  // 猎户座
+    lines: [[7, 0], [7, 1], [0, 2], [1, 4], [2, 3], [3, 4], [2, 5], [4, 6], [5, 6]] },
+  { stars: [[-0.95, 0.3], [-0.45, -0.28], [0, 0.18], [0.45, -0.32], [0.95, 0.25]],                                  // 仙后座
+    lines: [[0, 1], [1, 2], [2, 3], [3, 4]] },
+  { stars: [[0, 1], [0.03, 0.42], [0.08, -0.25], [0.14, -1], [-0.55, 0.2], [-1, -0.15], [0.52, 0.56], [0.92, 0.85]],  // 天鹅座
+    lines: [[0, 1], [1, 2], [2, 3], [1, 4], [4, 5], [1, 6], [6, 7]] },
+];
+
+function constellationEgg() {
+  const shape = CONSTELLATIONS[Math.floor(Math.random() * CONSTELLATIONS.length)];
+  const center = skyPoint((Math.random() < 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.2), 0.3 + Math.random() * 0.25);
+  const cam = Graph.camera().quaternion.clone();
+  const tilt = (Math.random() - 0.5) * 0.7, size = 135;
+  const points = shape.stars.map(([x, y]) => new THREE.Vector3(x, y, 0).multiplyScalar(size)
+    .applyAxisAngle(new THREE.Vector3(0, 0, 1), tilt).applyQuaternion(cam).add(center));
+  const dots = points.map((p) => {
+    const dot = skySprite(GLOW_TEXTURE, "#dbe8ff", 9 + Math.random() * 6);
+    dot.position.copy(p);
+    return dot;
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(shape.lines.length * 6), 3));
+  const web = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial(additive({ color: "#8fb2ff", opacity: 0, fog: false })));
+  web.renderOrder = -5;
+  web.raycast = noRaycast;
+  web.frustumCulled = false;
+  stars.events.add(web);
+  const each = 0.7, drawn = 1.2 + shape.lines.length * each, life = drawn + 9;
+  const at = new Map();  // 每颗星什么时候亮：连线碰到它的那一刻
+  shape.lines.forEach(([a, b], i) => {
+    if (!at.has(a)) at.set(a, 0.4 + i * each);
+    if (!at.has(b)) at.set(b, 1.2 + (i + 1) * each);
+  });
+  let t = 0;
+  skyEvents.push((dt) => {
+    t += dt;
+    const out = Math.min(1, (life - t) / 2.5);
+    dots.forEach((dot, i) => {
+      const since = t - at.get(i);
+      const flash = since > 0 ? Math.exp(-since * 2.2) : 0;  // 刚连上时闪一下
+      dot.material.opacity = Math.max(0, Math.min(1, since * 2)) * (0.6 + 0.12 * Math.sin(t * 2 + i * 1.7) + 0.28 * flash) * out;
+    });
+    shape.lines.forEach(([a, b], i) => {
+      const k = Math.min(1, Math.max(0, (t - 1.2 - i * each) / each));
+      const end = points[a].clone().lerp(points[b], k * k * (3 - 2 * k));
+      geometry.attributes.position.setXYZ(i * 2, ...points[a]);
+      geometry.attributes.position.setXYZ(i * 2 + 1, ...end);
+    });
+    geometry.attributes.position.needsUpdate = true;
+    web.material.opacity = 0.42 * out;
+    if (t < life) return true;
+    dropSky(web, ...dots);
+    return false;
+  });
+}
+
+// 宇航员：几个圆滚滚的零件拼起来。星图里没有灯光，用 matcap（画好明暗的小球贴图）做出立体感
+const matcap = (light, mid, dark) => canvasTexture(128, (ctx, s) => {
+  ctx.fillStyle = dark;
+  ctx.fillRect(0, 0, s, s);
+  const g = ctx.createRadialGradient(s * 0.36, s * 0.3, 0, s * 0.5, s * 0.5, s * 0.56);
+  g.addColorStop(0, light);
+  g.addColorStop(0.5, mid);
+  g.addColorStop(1, dark);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+});
+
+function makeAstronaut() {
+  const paint = (...colors) => new THREE.MeshMatcapMaterial({ matcap: matcap(...colors), fog: false });
+  const suit = paint("#9aa5b8", "#5d6880", "#141a28"), pack = paint("#66718a", "#39435a", "#0e131f");
+  const visor = paint("#e8c078", "#8a5222", "#22101a"), stripe = paint("#d97f58", "#97402f", "#2e121a");
+  const body = new THREE.Group();
+  const add = (parent, geometry, material, x, y, z) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.raycast = noRaycast;
+    parent.add(mesh);
+    return mesh;
+  };
+  const limb = (x, y, z, r, len, band) => {  // 从关节往下长的一段，转动关节就能弯
+    const joint = new THREE.Group();
+    joint.position.set(x, y, z);
+    add(joint, new THREE.CapsuleGeometry(r, len, 6, 12), suit, 0, -len / 2, 0);
+    if (band) add(joint, new THREE.CylinderGeometry(r * 1.06, r * 1.06, 0.12, 14), stripe, 0, -len * 0.45, 0);
+    return joint;
+  };
+  add(body, new THREE.CapsuleGeometry(0.62, 0.62, 8, 18), suit, 0, 0, 0).scale.z = 0.8;
+  add(body, new THREE.BoxGeometry(1.05, 1.35, 0.5), pack, 0, 0.12, -0.62);
+  add(body, new THREE.BoxGeometry(0.5, 0.3, 0.12), pack, 0, 0.12, 0.5);
+  add(body, new THREE.SphereGeometry(0.6, 24, 18), suit, 0, 1.22, 0);
+  add(body, new THREE.SphereGeometry(0.5, 24, 18), visor, 0, 1.22, 0.2).scale.set(0.98, 0.8, 0.9);
+  const joints = {};
+  for (const [name, x] of [["L", -1], ["R", 1]]) {
+    const arm = (joints["arm" + name] = limb(0.66 * x, 0.42, 0, 0.21, 0.5, true));
+    const fore = (joints["fore" + name] = limb(0, -0.6, 0, 0.19, 0.42));
+    add(fore, new THREE.SphereGeometry(0.22, 14, 10), pack, 0, -0.6, 0);
+    arm.add(fore);
+    const leg = (joints["leg" + name] = limb(0.3 * x, -0.72, 0, 0.27, 0.55, true));
+    const shin = (joints["shin" + name] = limb(0, -0.68, 0, 0.25, 0.5));
+    add(shin, new THREE.SphereGeometry(0.3, 14, 10), pack, 0, -0.72, 0.08).scale.set(0.9, 0.65, 1.25);
+    leg.add(shin);
+    body.add(arm, leg);
+  }
+  return { body, joints };
+}
+let astronaut = null;  // 第一次用到时才做，之后重复用
+
+function astronautEgg() {
+  astronaut ||= makeAstronaut();
+  const { body, joints } = astronaut;
+  if (body.parent) return;  // 已经有一个在飘
+  const side = Math.random() < 0.5 ? 1 : -1;
+  const y = Math.random() * 0.6;
+  const from = skyPoint(-1.12 * side, y), to = skyPoint(1.12 * side, y + (Math.random() - 0.5) * 0.5);
+  const facing = Graph.camera().quaternion.clone();  // 脸大致朝着出现时的镜头
+  const lamp = skySprite(GLOW_TEXTURE, "#9fd0ff", 9);
+  body.scale.setScalar(16);
+  stars.events.add(body);
+  const spin = new THREE.Quaternion(), pose = new THREE.Euler();
+  const life = 46;
+  let t = 0;
+  skyEvents.push((dt) => {
+    t += dt;
+    const k = Math.min(1, t / life);
+    body.position.lerpVectors(from, to, k);
+    // 慢慢翻跟头，同时左右转一点，露出背包
+    pose.set(0.25 * Math.sin(t * 0.31), 0.7 * Math.sin(t * 0.23 + 1), -side * t * 0.2);
+    body.quaternion.copy(facing).multiply(spin.setFromEuler(pose));
+    // 每 11 秒挥一次手，其余时间手脚自然飘着
+    const wave = Math.min(1, Math.max(0, Math.sin((t - 4) * Math.PI * 2 / 11) * 2.5));
+    const drift = Math.sin(t * 0.8);
+    joints.armR.rotation.set(-0.2, 0, 0.7 + 0.1 * drift + wave * 1.5);
+    joints.foreR.rotation.set(-0.3 * (1 - wave), 0, wave * (0.55 + 0.5 * Math.sin(t * 7)));
+    joints.armL.rotation.set(-0.35, 0, -0.75 + 0.12 * drift);
+    joints.foreL.rotation.set(-0.7, 0, 0);
+    joints.legL.rotation.set(-0.5 + 0.1 * drift, 0, -0.18);
+    joints.legR.rotation.set(-0.15 - 0.1 * drift, 0, 0.18);
+    joints.shinL.rotation.x = 0.85;
+    joints.shinR.rotation.x = 0.5;
+    lamp.position.set(0.42, 1.68, 0.3).multiplyScalar(16).applyQuaternion(body.quaternion).add(body.position);
+    lamp.material.opacity = t % 2 < 0.2 ? 0.8 : 0.15;  // 头盔灯
+    if (k < 1) return true;
+    stars.events.remove(body);
+    dropSky(lamp);
+    return false;
+  });
+}
+
+const EGGS = {
+  ship: shipEgg, comet: cometEgg, supernova: supernovaEgg, whale: whaleEgg,
+  wormhole: wormholeEgg, constellation: constellationEgg, astronaut: astronautEgg,
+};
 
 function updateSkyEvents(dt) {
   const cam = Graph.camera().position;
@@ -2407,7 +2641,7 @@ function updateSkyEvents(dt) {
   if (EGG_DEMO && skyEvents.length) return;  // 演示：等上一个播完
   skyTimer.egg -= dt;
   if (skyTimer.egg < 0) {
-    // 像从袋子里摸球：四种都摸完一遍才放回去，不会老是同一种
+    // 像从袋子里摸球：全部摸完一遍才放回去，不会老是同一种
     if (!skyTimer.bag.length) {
       skyTimer.bag = Object.keys(EGGS).sort(() => Math.random() - 0.5);
       if (skyTimer.bag.at(-1) === skyTimer.last) skyTimer.bag.reverse();
