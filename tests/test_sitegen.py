@@ -1,4 +1,7 @@
 """个人网站生成：只出现公开的内容、文件改名、转义、覆盖时保留 .git、本地预览。"""
+
+import re
+
 from sqlmodel import Session, select
 
 from app import config, sitegen
@@ -241,3 +244,33 @@ def test_about_skills_and_outro(client, make_entry):
     assert "1 EXPERIENCE<" in html and "1 YEAR<" in html and "0 FEATURED" not in html
     assert '<img class="avatar" src="assets/avatar.png"' in html and "SAY HELLO" in html
     assert "xm@example.com" not in html
+
+
+def test_site_is_self_contained(client, make_entry):
+    """网站不引用外部文件；页面里用到的资源都生成了；site.js 要找的元素页面里都有。"""
+    eid = make_entry(kind="project", title="项目甲", start="2026-01", skills="Python")
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    client.post("/site/profile", data={"name": "张小明", "status": "open", "bio": "你好。"})
+    out = build_files()
+    html, js, css = (out[p].decode() for p in ("index.html", "assets/site.js", "assets/site.css"))
+
+    for text in (html, js, css):
+        assert "http://" not in text and "https://" not in text
+    for ref in re.findall(r'(?:src|href)="([^"#:]+)', html):
+        assert ref in out, ref
+    for ref in re.findall(r"url\(([^)]+)\)", css):
+        assert "assets/" + ref.strip("\"'") in out, ref
+
+    ids = set(re.findall(r'\sid="([^"]+)"', html))
+    needed = set(re.findall(r'\$\("#([\w-]+)["\s]', js))
+    assert {"hero", "atlas", "outro", "again"} <= needed
+    assert needed <= ids
+
+
+def test_starmap_links_both_ways(client, make_entry):
+    """首页能进 3D 星图，星图里“返回主页”回到星图那一屏。"""
+    eid = make_entry(kind="project", title="项目甲", start="2026-01")
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    out = build_files()
+    assert 'href="starmap.html"' in out["index.html"].decode() and 'id="atlas"' in out["index.html"].decode()
+    assert 'class="back" href="index.html#atlas"' in out["starmap.html"].decode()

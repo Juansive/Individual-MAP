@@ -253,7 +253,14 @@ const statusEl = $("#status"), statusText = statusEl && $(".text", statusEl);
 const STATUS = statusText ? statusText.textContent : "";
 const introEnd = () => INTRO.typeAt + STATUS.length * INTRO.charMs + 200;
 function skipIntro() { if (!loop && performance.now() - introStart < introEnd()) introStart = performance.now() - 99999; }
-if (REDUCED) skipIntro();
+// 开场每次访问只播一次：同一个标签页里刷新、从 3D 星图回来，都直接看到名字
+function introSeen() {
+  try {
+    const seen = sessionStorage.getItem("imap.site.intro");
+    sessionStorage.setItem("imap.site.intro", "1");
+    return !!seen;
+  } catch (err) { return false; }                        // 浏览器不让存就每次都播
+}
 function bez(a, c, b, t) { return (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b; }
 // 名字的中心（开场流星撞上的点，星点从这里炸开）
 function nameCenter() {
@@ -466,11 +473,13 @@ function frame(now) {
   const dissolve = clamp(p / .1);
   const move = easeInOut(clamp((p - .06) / .74));
   drawName(solid * (1 - dissolve));
+  // 名字已经凝固、或者已经全部变成星图时，星点都看不见，不用算也不用画
+  if ((solid === 1 && p === 0) || p === 1) return;
   const B = nameCenter();
   for (const q of parts) {
     const k = easeOutExpo(clamp((t - q.delay) / 1000));
     let x = bez(B.x, B.x + Math.cos(q.ca) * q.cf, q.gx, k), y = bez(B.y, B.y + Math.sin(q.ca) * q.cf, q.gy, k);
-    let a = clamp((t - q.delay) / 260) * (1 - solid * .92);   // 凝固后星点几乎隐去
+    let a = clamp((t - q.delay) / 260) * (1 - solid);         // 凝固后星点隐去
     a = Math.max(a, dissolve);                                 // 下滑：重新变回星点
     let size = 1.5, col = q.gold ? ACCENT : "#efeae0";
     if (move > 0) {
@@ -639,7 +648,11 @@ function onScroll() {
   if (pTarget < .9) activeKind = null;
   // 右侧刻度：当前在哪个板块
   const here = mainStops().filter(s => s.y <= scrollY + innerHeight * .3).pop();
-  stepBtns.forEach(b => b.classList.toggle("on", !!here && b.dataset.name === here.name));
+  stepBtns.forEach(b => {
+    const on = !!here && b.dataset.name === here.name;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-current", on);
+  });
   moveComet(here && stepBtns.find(b => b.dataset.name === here.name));
 }
 addEventListener("scroll", onScroll, { passive: true });
@@ -738,8 +751,12 @@ addEventListener("wheel", e => {
 addEventListener("keydown", e => {
   if (loop) return;
   skipIntro();
-  if (e.key === "Escape") { closeLightbox(); select(null); return; }
-  if (lb.classList.contains("show")) return;
+  if (lb.classList.contains("show")) {                     // 看大图时：Esc 只关大图；Tab 不跑到后面的页面上
+    if (e.key === "Escape") closeLightbox();
+    if (e.key === "Escape" || e.key === "Tab") e.preventDefault();
+    return;
+  }
+  if (e.key === "Escape") { select(null); return; }
   const dir = { ArrowDown: 1, PageDown: 1, " ": e.shiftKey ? -1 : 1, ArrowUp: -1, PageUp: -1 }[e.key];
   if (dir) {
     if (e.key === " " && e.target.closest("button, a")) return;   // 空格按在按钮上是“点击”
@@ -822,7 +839,11 @@ $$(".row").forEach(row => {
 });
 
 function select(id, far = false) {
-  $$(".row.open").forEach(r => { r.classList.remove("open"); $(".row-head", r).setAttribute("aria-expanded", "false"); });
+  $$(".row.open").forEach(r => {
+    const head = $(".row-head", r);
+    if ($(".row-body", r).contains(document.activeElement)) head.focus({ preventScroll: true });   // 焦点在要收起的内容里：退回标题
+    r.classList.remove("open"); head.setAttribute("aria-expanded", "false");
+  });
   selId = id; selT = 0;
   const e = ENTRIES.find(x => x.id === id);
   selRel = e ? e.rel.map(r => ({ e: ENTRIES[r.id - 1], why: r.why })) : [];   // 编号从 1 连续排，直接当下标
@@ -879,12 +900,22 @@ addEventListener("click", ev => {
 
 // ══════════════ 大图浏览 ══════════════
 const lb = $("#lightbox");
-$$(".fig img").forEach(img => img.addEventListener("click", ev => {
+let lbFrom = null;          // 从哪张图打开的，关掉后焦点还回去
+// 监听链接而不是图片：键盘选中后按回车也能打开
+$$(".fig:not(.doc) a").forEach(a => a.addEventListener("click", ev => {
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return;     // 按住 Ctrl 点：照常在新标签页打开原图
   ev.preventDefault(); ev.stopPropagation();
+  const img = $("img", a);
+  lbFrom = a;
   $("img", lb).src = img.src; $(".cap", lb).textContent = img.dataset.cap + "　　ESC / 点击关闭";
   lb.classList.add("show");
+  lb.focus({ preventScroll: true });
 }));
-function closeLightbox() { lb.classList.remove("show"); }
+function closeLightbox() {
+  lb.classList.remove("show");
+  if (lbFrom) lbFrom.focus({ preventScroll: true });
+  lbFrom = null;
+}
 lb.addEventListener("click", closeLightbox);
 
 // ══════════════ 启动 ══════════════
@@ -907,7 +938,13 @@ function start() {
   resize();
   onScroll();
   introStart = performance.now();
-  if (REDUCED) skipIntro();
+  if (introSeen() || REDUCED) skipIntro();
+  // 从 3D 星图点“返回主页”回来（#atlas）：回到星图开篇，不用从首屏重新翻
+  if (location.hash === "#atlas" && ENTRIES.length) {
+    skipIntro(); setHash("");
+    scrollTo(0, mainStops().find(s => s.name === "ATLAS").y);
+    onScroll();
+  }
   // 网址里带着 #exp-07 打开时：跳过开场，直接滚到那一条并展开
   if (/^#exp-\d+$/.test(location.hash)) {
     const e = ENTRIES.find(x => x.no === location.hash.slice(5));

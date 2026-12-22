@@ -14,6 +14,11 @@
     .fullscreen-link { display: none; }
     .embed .fullscreen-link { display: inline-block; }
     .hud a.fullscreen-link { color: inherit; text-decoration: none; }
+    /* 手机：图例排成一行，左右滑动，把地方留给星图 */
+    @media (max-width: 640px) {
+      #legend { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+      #legend > * { flex: none; }
+    }
   </style>
   <script>
     // 在 graph.js 之前设置好：数据从网站里的 data/graph.json 读
@@ -27,7 +32,7 @@
 
   <div class="left-col">
   <div class="hud top-left">
-    <a class="back" href="index.html">← 返回主页</a>
+    <a class="back" href="index.html#atlas">← 返回主页</a>
     <h1>✦ {{ profile.name or '我' }}的星图</h1>
     <input id="search" type="search" placeholder="搜索节点，回车飞过去" autocomplete="off">
     <div class="legend" id="legend">

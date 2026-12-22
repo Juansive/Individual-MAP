@@ -176,9 +176,15 @@ data/vault/
 
 ## 🌐 个人网站
 
-在素材库里改，点一下“发布”，网站就跟着更新。网站首屏是你的**只读星图**，访客可以旋转、点开每颗星看详情；下面是简介、代表作、经历和技能。
+在素材库里改，点一下“发布”，网站就跟着更新。首屏是流星撞出来的大字名字，往下滑，名字散成一张**年轮星图**：一年一圈，每颗星是一段经历，点星星或点列表都能展开详情和证明文件；最后是关于我、技能和联系方式。访客还能进到只读的 3D 星图里转着看。
 
-<img src="docs/images/site-hero.jpg" width="49%" alt="个人网站首屏"> <img src="docs/images/site-starmap.jpg" width="49%" alt="网站里的星图">
+<img src="docs/images/site-hero.jpg" width="49%" alt="个人网站首屏"> <img src="docs/images/site-entry.jpg" width="49%" alt="年轮星图和经历列表">
+
+<img src="docs/images/site-starmap.jpg" width="49%" alt="网站里的 3D 星图">
+
+在「🌐 个人主页」里可以填英文名、状态（比如 OPEN TO WORK）和一句英文状态，会显示在首屏；不填就用中文名，其余不显示。
+
+> 网站会跟随系统的“减少动画”设置。如果看不到开场和流星，检查一下 Windows「设置 → 辅助功能 → 视觉效果 → 动画效果」有没有打开。
 
 **默认什么都不公开**，在经历详情页、星图的详情面板或「🌐 个人主页」的总览里逐条打开“公开”。证明文件要单独公开，而且它所属的经历要先公开。
 
@@ -270,7 +276,7 @@ app/
   web.py           模板与路由共用的工具（跳转提示、上传保存、静态文件版本号）
   routes/          entries 条目 / links 关联 / files 文件 / inbox 待归类 / private 私密 / skills 技能 / graph 星图 / site 个人主页和发布 / export 导出备份
   templates/       页面模板（Jinja2）；templates/site/ 是个人网站的模板
-  static/          style.css + app.js（素材库页面），graph.css + graph.js（星图，网站里的访客星图也用它），site/site.css（个人网站）
+  static/          style.css + app.js（素材库页面），graph.css + graph.js（星图，网站里的访客星图也用它），site/（个人网站的样式、脚本和字体）
   static/vendor/   打包好的 3d-force-graph + three.js
 tests/             pytest 自动化测试
 tools/graph-lib/   重新打包 3D 库的脚本（仅升级库时需要 Node）
@@ -284,7 +290,7 @@ start.bat          Windows 一键启动
 
 1. ✅ 素材库：录入、文件归档、时间轴/列表、搜索筛选、完整度提示、导出备份、关联经历、技能管理、自动快照
 2. ✅ 3D 星图：成长等级、进化分支、代表作专属特效、点亮进度、连线开关、沉浸模式
-3. ✅ 个人网站：公开 / 私密、私密文件夹、生成静态网站、网站里的访客星图、一键发布到 GitHub Pages 和发布清单
+3. ✅ 个人网站：公开 / 私密、私密文件夹、生成静态网站、年轮星图和访客 3D 星图、一键发布到 GitHub Pages 和发布清单
 4. ⏳ 桌面程序：打包成 Windows 程序，双击就能用
 5. ⏳ AI 辅助录入：导入旧简历、识别证书照片、整理杂乱文字、推荐技能标签、改写为 STAR 格式
 6. ⏳ 按岗位挑素材：粘贴 JD，自动挑出相关经历并生成定制的简历条目，同时在星图上点亮相关节点
