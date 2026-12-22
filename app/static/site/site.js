@@ -1,5 +1,5 @@
 // 个人网站的脚本（会原样复制到生成的网站里 assets/site.js）。
-// 内容已经在 HTML 里了，这里只加效果：开场流星和名字星点、下滑转场、年轮星图、一步一屏、经历展开、大图浏览。
+// 内容已经在 HTML 里了，这里只加效果：开场流星和名字星点、下滑转场、年轮星图、一步一屏、经历展开、大图浏览、回到起点。
 // 数据来自页面里的 <script id="page-data">（sitegen.page_data() 生成，只含公开内容）。
 // 设计稿：docs/mockup/site-v2.html。不引用任何外部文件。
 (() => {
@@ -37,6 +37,7 @@ function rgba(hex, a) {
 if (D.profile.email.length === 2) {
   const mail = "mailto:" + D.profile.email.join("@");
   $$("[data-mail]").forEach(a => { a.href = mail; });
+  $$("[data-mail-text]").forEach(a => { a.textContent = D.profile.email.join("@"); });
 }
 if (REDUCED) document.body.classList.add("reduced");
 
@@ -244,12 +245,14 @@ function sampleName() {
 // 开场：一颗流星划进来，撞在名字中间炸开，星点甩出去再聚成名字，然后逐字打出英文状态
 const INTRO = { meteor: 600, converge: 1900, solid: 450, typeAt: 2300, charMs: 24, readyAt: 2850 };
 let introStart = performance.now();
+let fastIntro = false;         // 绕圈回到首页时用短版开场：状态句直接出现，不再逐字打
+let loop = null;               // 正在绕圈回首页的流星（见“回到起点”）
 let p = 0, pTarget = 0;        // 转场进度 0~1（跟着滚动）
 let typed = -1;
 const statusEl = $("#status"), statusText = statusEl && $(".text", statusEl);
 const STATUS = statusText ? statusText.textContent : "";
 const introEnd = () => INTRO.typeAt + STATUS.length * INTRO.charMs + 200;
-function skipIntro() { if (performance.now() - introStart < introEnd()) introStart = performance.now() - 99999; }
+function skipIntro() { if (!loop && performance.now() - introStart < introEnd()) introStart = performance.now() - 99999; }
 if (REDUCED) skipIntro();
 function bez(a, c, b, t) { return (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b; }
 // 名字的中心（开场流星撞上的点，星点从这里炸开）
@@ -423,7 +426,7 @@ function drawLead(e, A) {
   ctx.beginPath(); ctx.arc(x2, y, 2.2, 0, 6.283); ctx.fill();
 }
 
-const outro = $("#outro");
+const outro = $("#outro"), after = $("#after");
 const fadeEls = $$(".corner, .name-meta, .status");
 function frame(now) {
   requestAnimationFrame(frame);
@@ -435,7 +438,7 @@ function frame(now) {
   if (statusEl) {
     if (t > INTRO.typeAt) {
       statusEl.classList.add("typing");
-      const n = Math.min(STATUS.length, Math.floor((t - INTRO.typeAt) / INTRO.charMs));
+      const n = fastIntro ? STATUS.length : Math.min(STATUS.length, Math.floor((t - INTRO.typeAt) / INTRO.charMs));
       if (n !== typed) { typed = n; statusText.textContent = STATUS.slice(0, n); }
     } else { statusEl.classList.remove("typing"); if (typed !== 0) { typed = 0; statusText.textContent = ""; } }
   }
@@ -445,9 +448,8 @@ function frame(now) {
   const fadeHero = 1 - clamp(p / .14);
   for (const el of fadeEls) el.style.opacity = t > INTRO.readyAt || el === statusEl ? fadeHero : "";
 
-  // 结尾出现时，星图淡出
-  const outroTop = outro.getBoundingClientRect().top;
-  const chartA = clamp((outroTop - H * .3) / (H * .4));
+  // 经历翻完，后面几屏出现时，星图淡出
+  const chartA = clamp((after.getBoundingClientRect().top - H * .3) / (H * .4));
   const atlasOn = p > .92 && chartA > .5 && ENTRIES.length > 0;
   if (atlasOn && !document.body.classList.contains("atlas-on")) pingStart = now + 250;   // 每次回到星图都提示一遍
   document.body.classList.toggle("atlas-on", atlasOn);
@@ -518,6 +520,7 @@ function flash(x, y, k, rMax = 90) {
 const cue = $(".bc");
 function drawFx(now, t, fadeHero) {
   fx.clearRect(0, 0, W, H);
+  if (loop) return drawLoop(now);
   if (REDUCED) return;
   const B = nameCenter();
   // 1. 开场：从右上方斜着划进来，撞在名字中间
@@ -546,6 +549,80 @@ function drawFx(now, t, fadeHero) {
     if (k > 0 && k < 1) { const e = easeIn(k); meteor(lerp(S.x, C.x, e), lerp(S.y, C.y, e), (C.x - S.x) / d, (C.y - S.y) / d, 80 + 140 * e, 1, 2.2); }
     flash(C.x, C.y, (p - .6) / .26, 70);
   }
+  // 4. 结尾：按钮上方一颗头朝上的流星；蓄力时尾巴拉长、星头升高、轻轻抖动，满了就发射
+  if (holding) charge = Math.max(charge, (now - holding) / 900);
+  else if (now - lastCharge > 700) charge = lerp(charge, 0, .12);
+  againBtn.classList.toggle("charging", charge > .05);
+  if (charge >= 1) { launch(); return; }
+  const A = againAnchor();
+  if (A.top < H && A.y > 0) {
+    const len = 64 + charge * 70 + Math.sin(now / 500) * 4;
+    const jit = charge > .3 ? (Math.random() - .5) * charge * 2.4 : 0;
+    meteor(A.x + jit, A.y - len, 0, -1, len, .8 + charge * .2, 2.6 + charge * .9);
+  }
+}
+
+// ══════════════ 回到起点 ══════════════
+// 到底了继续往下滑 / 往上拉 / 长按：给流星蓄力，满了就发射；点一下直接发射。
+// 流星绕屏幕一大圈，画面暗下、悄悄回到顶部，再螺旋着冲进名字，名字重新聚出来
+const againBtn = $("#again"), veil = $("#veil");
+const LOOP_MS = 1700;
+let charge = 0, lastCharge = 0, holding = 0;
+function addCharge(v) {
+  if (REDUCED) return launch();                                  // 减少动画：没有流星可以蓄力，直接回去
+  charge = Math.min(1, charge + v); lastCharge = performance.now();
+}
+againBtn.addEventListener("pointerdown", e => { if (e.button) return; holding = performance.now(); againBtn.setPointerCapture(e.pointerId); });
+againBtn.addEventListener("pointerup", () => {
+  if (holding && performance.now() - holding < 260) launch();
+  holding = 0;
+});
+againBtn.addEventListener("pointercancel", () => { holding = 0; });
+againBtn.addEventListener("contextmenu", e => e.preventDefault());   // 手机长按不弹菜单
+againBtn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); launch(); } });
+function againAnchor() {           // 结尾那颗流星尾巴的根部（按钮文字上方）
+  const r = againBtn.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.bottom - 26, top: r.top };
+}
+function launch() {
+  if (loop) return;
+  charge = 0; holding = 0;
+  select(null); anim = null;
+  if (REDUCED) { animateTo(0, 350); return; }
+  const A = againAnchor();
+  loop = { t0: performance.now(), trail: [], jumped: false, sx: A.x, sy: A.y - 40 };
+}
+function drawLoop(now) {
+  const u = clamp((now - loop.t0) / LOOP_MS);
+  veil.style.opacity = u < .28 ? u / .28 : u < .4 ? 1 : Math.max(0, 1 - (u - .4) / .25);
+  if (u >= .28 && !loop.jumped) {             // 幕布全黑时回到顶部，名字先藏着，等流星撞上再出现
+    loop.jumped = true;
+    document.body.classList.add("looping");
+    scrollTo({ top: 0, behavior: "instant" });
+    onScroll();
+    introStart = now + 1e9;
+  }
+  // 路线：从结尾那颗流星出发，沿着一大圈椭圆绕屏幕一周，后半段收紧，螺旋着冲进名字中间
+  const B = nameCenter(), k = easeInOut(clamp((u - .45) / .55)), rs = 1 - easeInOut(clamp((u - .5) / .5));
+  const ang = Math.PI / 2 - Math.PI * 2.15 * easeInOut(u);
+  let x = lerp(W / 2, B.x, k) + Math.cos(ang) * W * .42 * rs, y = lerp(H / 2, B.y, k) + Math.sin(ang) * H * .4 * rs;
+  if (u < .12) { x = lerp(loop.sx, x, u / .12); y = lerp(loop.sy, y, u / .12); }   // 起飞那一下接上原来的位置
+  // 弯曲的尾巴：只留最近 0.42 秒的轨迹，越旧的点越淡越细
+  const T = loop.trail;
+  T.push([x, y, now]);
+  while (now - T[0][2] > 420) T.shift();
+  fx.lineCap = "round";
+  for (let i = 1; i < T.length; i++) {
+    const f = i / T.length;
+    fx.strokeStyle = rgba(ACCENT, f * f * .8); fx.lineWidth = 2.6 * f;
+    fx.beginPath(); fx.moveTo(T[i - 1][0], T[i - 1][1]); fx.lineTo(T[i][0], T[i][1]); fx.stroke();
+  }
+  head(x, y, 1, 2.6);
+  if (u >= 1) {                               // 撞上名字：直接从“炸开”那一刻开始短版开场
+    loop = null; fastIntro = true; veil.style.opacity = 0;
+    document.body.classList.remove("looping");
+    introStart = now - INTRO.meteor;
+  }
 }
 
 // ══════════════ 滚动 ══════════════
@@ -569,7 +646,7 @@ addEventListener("scroll", onScroll, { passive: true });
 hero.addEventListener("click", skipIntro);
 
 // ══════════════ 一步一屏：滑一下就到下一个板块 ══════════════
-// 停靠点：首屏 → 星图开篇 → 每个经历分组 → 结尾。一个板块比一屏还高（比如展开了某条经历），
+// 停靠点：首屏 → 星图开篇 → 每个经历分组 → 关于我 → 技能 → 结尾。一个板块比一屏还高（比如展开了某条经历），
 // 就在板块中间每隔大半屏多加一个停靠点，不会跳过内容。
 const docTop = el => el.getBoundingClientRect().top + scrollY;
 const mobileGap = () => (innerWidth < 900 ? innerHeight * .43 : 0);   // 手机上顶部那一条是星图
@@ -578,6 +655,7 @@ function mainStops() {
   const marks = [{ y: 0, name: "HOME" }];
   if (ENTRIES.length) marks.push({ y: docTop($("#intro")) - mobileGap(), name: "ATLAS" });
   groups.forEach(g => marks.push({ y: docTop(g) - mobileGap(), name: KINDS[g.dataset.kind].en }));
+  $$("[data-stop]").forEach(el => marks.push({ y: docTop(el), name: el.dataset.stop }));   // 关于我、技能
   marks.push({ y: docTop(outro), name: "CONTACT" });
   marks.forEach(m => { m.y = Math.round(clamp(m.y, 0, max)); });
   return marks;
@@ -595,7 +673,7 @@ function allStops() {
   return out;
 }
 
-let anim = null, cooldown = false;
+let anim = null, cooldown = false, arrivedAt = 0;
 // y 可以是数字，也可以是函数（目标位置会变时用，比如上面一行正在收起）
 function animateTo(y, dur, tries = 0) {
   const target = typeof y === "function" ? y : () => y;
@@ -612,7 +690,7 @@ function animateTo(y, dur, tries = 0) {
     if (k < 1) return requestAnimationFrame(step);
     // 结束时目标还在变（比如上面那行还没收完），再补一小段
     if (Math.abs(target() - scrollY) > 2 && tries < 3) { anim = null; return animateTo(y, 300, tries + 1); }
-    anim = null; cooldown = true;
+    anim = null; cooldown = true; arrivedAt = performance.now();
   })(t0);
 }
 // 往下 / 往上走一站；首屏和星图之间的转场慢一点（2 秒），让它完整播完
@@ -641,7 +719,7 @@ let lastWheel = 0;
 addEventListener("wheel", e => {
   if (e.ctrlKey) return;                                  // 双指缩放，不管
   e.preventDefault();
-  if (lb.classList.contains("show")) return;
+  if (lb.classList.contains("show") || loop) return;      // 正在绕圈回首页时不响应
   skipIntro();
   const now = performance.now(), gap = now - lastWheel;
   lastWheel = now;
@@ -649,12 +727,16 @@ addEventListener("wheel", e => {
   if (cooldown && gap < 180) return;
   cooldown = false;
   if (Math.abs(e.deltaY) < 3) return;
-  if (e.deltaY > 0 && atEnd()) return;
+  if (e.deltaY > 0 && atEnd()) {                           // 到底了还往下滑：给“回到起点”的流星蓄力（鼠标滚轮大约三格）
+    if (now - arrivedAt > 500) addCharge(Math.min(Math.abs(e.deltaY), 120) / 300);
+    return;
+  }
   go(Math.sign(e.deltaY));
 }, { passive: false });
 
 // 键盘：↑↓ / PageUp / PageDown / 空格 / Home / End
 addEventListener("keydown", e => {
+  if (loop) return;
   skipIntro();
   if (e.key === "Escape") { closeLightbox(); select(null); return; }
   if (lb.classList.contains("show")) return;
@@ -662,7 +744,9 @@ addEventListener("keydown", e => {
   if (dir) {
     if (e.key === " " && e.target.closest("button, a")) return;   // 空格按在按钮上是“点击”
     e.preventDefault();
-    if (!anim && !(dir > 0 && atEnd())) go(dir);
+    if (anim) return;
+    if (dir > 0 && atEnd()) addCharge(.5);                       // 到底了再按两下 ↓ 就回到起点
+    else go(dir);
   } else if (e.key === "Home") { e.preventDefault(); animateTo(0, 2000); }
   else if (e.key === "End") { e.preventDefault(); animateTo(document.documentElement.scrollHeight - innerHeight); }
 });
@@ -676,12 +760,18 @@ addEventListener("touchstart", e => {
 addEventListener("touchmove", e => {
   if (e.touches.length > 1) { touchY = null; return; }
   if (touchY !== null && !lb.classList.contains("show")) e.preventDefault();
+  if (touchY !== null && !loop && !REDUCED && atEnd()) {               // 到底了继续往上拉：拉得越长蓄得越满
+    const pull = (touchY - e.touches[0].clientY) / (innerHeight * .28);
+    if (pull > 0) { charge = Math.max(charge, pull); lastCharge = performance.now(); }
+  }
 }, { passive: false });
 addEventListener("touchend", e => {
   if (touchY === null) return;
   const dy = touchY - e.changedTouches[0].clientY;
   touchY = null;
-  if (Math.abs(dy) > 40 && !anim) go(Math.sign(dy));
+  if (Math.abs(dy) <= 40 || anim || loop) return;
+  if (dy > 0 && atEnd()) { if (REDUCED) launch(); return; }
+  go(Math.sign(dy));
 });
 
 // 右侧刻度和开篇页的类型目录
@@ -708,7 +798,7 @@ $$("[data-go]").forEach(a => a.addEventListener("click", ev => { ev.preventDefau
 
 // 经历一行行滑进来
 const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } }), { rootMargin: "0px 0px -8% 0px" });
-$$(".row").forEach(r => io.observe(r));
+$$(".row, .rise").forEach(r => io.observe(r));
 
 // ══════════════ 经历：悬停预览 / 点击展开 ══════════════
 const CAN_HOVER = matchMedia("(hover: hover)").matches;   // 手机点一下也会触发“悬停”，不理它

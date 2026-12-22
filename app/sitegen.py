@@ -11,6 +11,7 @@ graph.json 由星图接口的 build_graph() 生成后再“消毒”：去掉本
 生成出来的网站不要手改：每次生成都会整个覆盖（.git 文件夹保留，发布时要用）。
 """
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -34,6 +35,7 @@ GRAPH_ASSETS = {
     "assets/graph.css": STATIC_DIR / "graph.css",
 }
 KEEP = {".git"}  # 重新生成时保留的东西
+SKILL_EN = {"tech": "TECH", "tool": "TOOLS", "language": "LANGUAGES", "soft": "SOFT SKILLS", "": "OTHERS"}
 MAX_RELATED = 6  # 网站星图上，选中一条经历时最多连几条弧线（再多就看不清了）
 # 网站上每种经历类型的英文组名（新设计里组名用超大英文字）
 KIND_EN = {
@@ -161,6 +163,9 @@ def page_data(data: SiteData) -> dict:
         },
         "kinds": kinds,
         "entries": entries,
+        "about": _split_bio(p.bio),
+        "skills": [{"cn": cat.label, "en": SKILL_EN[key], "items": [{"name": n, "count": c} for n, c in names]}
+                   for key, cat in SKILL_CATEGORIES.items() for c2, names in data.skills if c2 is cat],
         # 开篇页和结尾跑马灯上的数字：有几年的经历、从哪年开始、用到多少技能、几条代表作
         "stats": {"years": len(starts), "since": min(starts, default=data.built_at.year),
                   "skills": len({n for e in entries for n in e["skills"]}),
@@ -168,6 +173,14 @@ def page_data(data: SiteData) -> dict:
         "year": data.built_at.year,
         "updated": data.built_at.strftime("%Y-%m-%d"),
     }
+
+
+def _split_bio(bio: str) -> dict:
+    """简介拆成两部分：第一句用大字当引言，其余用正文字号。"""
+    bio = bio.strip()
+    m = re.match(r"(.+?(?:[。！？!?]+[”’』」]?|\.(?=\s)|(?=\n)|$))", bio)
+    lead = m.group(1).strip() if m else ""
+    return {"lead": lead, "rest": bio[m.end():].strip() if m else ""}
 
 
 def _related(entry: dict, entries: list[dict], links: list[tuple]) -> list[dict]:

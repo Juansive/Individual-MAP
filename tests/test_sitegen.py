@@ -211,3 +211,33 @@ def test_page_data_related(client, make_entry):
     assert rel["甲"] == [{"id": 4, "why": "产出"}, {"id": 2, "why": "某大学"}, {"id": 3, "why": "SQL"}]
     assert rel["丁"] == [{"id": 1, "why": "来自"}]
     assert rel["戊"] == []
+
+
+def test_split_bio():
+    """简介第一句当引言大字，其余是正文；没有标点就整段当引言。"""
+    split = sitegen._split_bio
+    assert split("我喜欢写后端。做过订单系统。\n也写前端") == {"lead": "我喜欢写后端。", "rest": "做过订单系统。\n也写前端"}
+    assert split("I use Python 3.12 daily. Also Go.") == {"lead": "I use Python 3.12 daily.", "rest": "Also Go."}
+    assert split("第一行\n第二行") == {"lead": "第一行", "rest": "第二行"}
+    assert split("没有标点") == {"lead": "没有标点", "rest": ""}
+    assert split("  ") == {"lead": "", "rest": ""}
+
+
+def test_about_skills_and_outro(client, make_entry):
+    """经历后面的几屏：关于我、技能、结尾；没填的内容不出现空板块。"""
+    html = build_files()["index.html"].decode()
+    for block in ('id="about"', 'id="skills"', 'id="contact"', 'class="marquee"'):
+        assert block not in html
+
+    client.post("/site/profile", data={"name": "张小明", "bio": "喜欢后端。<i>也写前端</i>", "email": "xm@example.com",
+                                       "links": "GitHub | https://github.com/demo"},
+                files={"avatar": ("me.png", png(b"av"), "image/png")})
+    eid = make_entry(kind="project", title="项目甲", start="2026-01", skills="Python")
+    make_entry(kind="project", title="没公开的", start="2020-01", skills="秘密技能")
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    html = build_files()["index.html"].decode()
+    assert "喜欢后端。" in html and "&lt;i&gt;也写前端" in html and "<i>也写前端" not in html
+    assert 'id="skills"' in html and "秘密技能" not in html
+    assert "1 EXPERIENCE<" in html and "1 YEAR<" in html and "0 FEATURED" not in html
+    assert '<img class="avatar" src="assets/avatar.png"' in html and "SAY HELLO" in html
+    assert "xm@example.com" not in html

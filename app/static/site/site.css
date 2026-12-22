@@ -16,7 +16,7 @@
   --line: rgba(239, 234, 224, .12);
   --accent: #f2c35b;      /* 唯一的强调色：星光淡金（site.js 里画布用的颜色要和这里一致） */
   --display: "Site Display", "Bahnschrift Condensed", Impact, sans-serif;
-  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei", monospace;
   --cn: "PingFang SC", "Microsoft YaHei", sans-serif;
   --left: 53vw;           /* 电脑上，左边留给固定的星图 */
 }
@@ -78,6 +78,8 @@ figure { margin: 0; }
 .corner { position: absolute; font: 12px/1 var(--mono); letter-spacing: .2em; color: var(--dim); }
 .js .corner, .js .name-meta { opacity: 0; transform: translateY(6px); transition: opacity .9s, transform .9s; }
 .js .ready .corner, .js .ready .name-meta { opacity: 1; transform: none; }
+/* 绕圈回首页：趁幕布全黑，首屏的字和右侧刻度立刻藏好，不慢慢淡，免得露出来 */
+.js .looping :is(.status .type, .pulse, .corner, .name-meta, .steps) { transition: none; }
 .tl { left: 4vw; top: 4.5vh; }
 .tr { right: 4vw; top: 4.5vh; display: flex; gap: 28px; }
 .bl { left: 4vw; bottom: 4.5vh; }
@@ -99,7 +101,6 @@ figure { margin: 0; }
 
 /* 星图开篇页：转场结束时右边看到的第一屏 */
 .intro { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 10vh 0; margin-bottom: 4vh; }
-.intro .kicker { font: 13px/1 var(--mono); letter-spacing: .24em; color: var(--accent); margin: 0 0 22px; }
 .intro h2 { margin: 0 0 52px; font: 700 clamp(80px, 9.4vw, 170px)/.84 var(--display); width: max-content; }
 .intro h2, .gh-en { white-space: nowrap; }       /* 大标题不换行；太宽时由脚本按栏宽缩小（fitHeads） */
 .intro h2 span { color: var(--bg); -webkit-text-stroke: 2px var(--fg); paint-order: stroke fill; }
@@ -222,9 +223,54 @@ figure { margin: 0; }
 .hud a { color: var(--accent); }
 .no-js .hud { position: static; opacity: 1; pointer-events: auto; padding: 6vh 5vw 0; }
 
-/* ───────── 结尾 ───────── */
-.outro { position: relative; overflow: hidden; }
-footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; padding: 18vh 6vw 5vh; font: 12px/1 var(--mono); letter-spacing: .16em; color: var(--dim); }
+/* ───────── 关于我、技能：经历之后各占一屏 ───────── */
+.kicker { font: 13px/1 var(--mono); letter-spacing: .24em; color: var(--accent); margin: 0 0 22px; }
+.js .rise { opacity: 0; transform: translateY(24px); transition: opacity .9s, transform .9s; }
+.js .rise.in { opacity: 1; transform: none; }
+.about, .skillset { padding: 12vh 12vw 12vh 6vw; display: flex; flex-direction: column; justify-content: center; }
+.js .about, .js .skillset { min-height: 100vh; }
+.about .kicker { margin-bottom: 5vh; }
+.about .lead { margin: 0; max-width: 22em; font: 600 clamp(30px, 4.6vw, 76px)/1.4 var(--cn); text-wrap: balance; }
+.about .lead.long { max-width: 26em; font-size: clamp(24px, 3.1vw, 52px); }     /* 第一句比较长 */
+.about .rest { margin: 6vh 0 0; max-width: 38em; font-size: clamp(16px, 1.25vw, 20px); line-height: 1.95; color: #cfcac0; white-space: pre-line; }
+.skillset dl { margin: 2vh 0 0; }
+.cat { display: grid; grid-template-columns: 200px 1fr; column-gap: 30px; align-items: baseline; border-top: 1px solid var(--line); padding: 26px 0; }
+.cat:last-child { border-bottom: 1px solid var(--line); }
+.cat dt { font: 14px/1.4 var(--mono); letter-spacing: .16em; color: var(--dim); }
+.cat dt small { display: block; margin-top: 4px; font: 13px/1.4 var(--cn); letter-spacing: .1em; color: var(--dim); }
+.cat dd { margin: 0; font: 500 clamp(19px, 1.9vw, 30px)/1.65 var(--cn); }
+.cat.plain { grid-template-columns: 1fr; } .cat.plain dt { display: none; }        /* 技能都没分类：不留类别那一栏 */
+.cat dd span { display: inline-block; max-width: 100%; transition: color .3s; }   /* 换行只在两个技能之间断开 */
+.cat dd span:hover { color: var(--accent); }
+.cat dd span:not(:last-child)::after { content: " / "; color: var(--faint); white-space: pre; }
+.cat sup { margin-left: .25em; font: 12px/1 var(--mono); color: var(--accent); vertical-align: super; }   /* 几段经历用到 */
+
+/* ───────── 结尾：数据跑马灯 + 联系，占满一屏 ───────── */
+.outro { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding-top: 10vh; }
+.js .outro { min-height: 100vh; }
+.marquee { display: flex; width: max-content; animation: marquee 38s linear infinite; }
+.marquee span { padding-right: .35em; white-space: nowrap; font: 700 clamp(64px, 9vw, 150px)/1 var(--display); }
+.marquee .stat:nth-of-type(4n + 3) { color: var(--bg); -webkit-text-stroke: 2px var(--fg); paint-order: stroke fill; }   /* 数字一个实心、一个描边 */
+.marquee .star { color: var(--accent); font-size: clamp(40px, 5vw, 80px); align-self: center; }
+@keyframes marquee { to { transform: translateX(-50%); } }
+.hello { padding: 14vh 6vw 6vh; display: flex; justify-content: space-between; align-items: flex-end; gap: 40px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.hi { display: flex; align-items: center; gap: clamp(18px, 2.4vw, 40px); }
+.avatar { width: clamp(64px, 7.6vw, 130px); aspect-ratio: 1; border-radius: 50%; object-fit: cover; flex: none; filter: grayscale(1) brightness(.9); transition: filter .5s; }
+.avatar:hover, .hi:hover .avatar { filter: none; }
+.hello .big { font: 700 clamp(56px, 8.4vw, 150px)/.9 var(--display); display: inline-flex; gap: .25em; align-items: center; transition: color .3s; white-space: nowrap; }
+.hello .big:hover { color: var(--accent); }
+.hello .big em { font-style: normal; display: inline-block; transition: transform .4s; }
+.hello .big:hover em { transform: translateX(.15em) rotate(-45deg); }
+.hello .links { display: flex; flex-direction: column; gap: 14px; font: 15px/1 var(--mono); letter-spacing: .16em; color: var(--dim); text-align: right; }
+.hello .links a:hover { color: var(--fg); }
+.hello .mail { letter-spacing: .04em; overflow-wrap: anywhere; }
+.no-js .mail { display: none; }
+footer { position: relative; display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; padding: 18vh 6vw 5vh; font: 12px/1 var(--mono); letter-spacing: .16em; color: var(--dim); }
+/* 回到起点：流星画在按钮上方（#fx），按钮本身只放一行字，但点击区域包括流星 */
+#again { position: absolute; left: 50%; bottom: 4vh; transform: translateX(-50%); width: 200px; height: 16vh; display: flex; align-items: flex-end; justify-content: center;
+  font: 12px/1 var(--mono); letter-spacing: .24em; color: var(--dim); transition: color .3s; touch-action: none; user-select: none; -webkit-user-select: none; }
+#again:hover, #again.charging { color: var(--accent); }
+.no-js #again { display: none; }
 
 /* 大图浏览 */
 #lightbox { position: fixed; inset: 0; z-index: 10; background: rgba(8, 8, 10, .96); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 20px; cursor: zoom-out; }
@@ -251,12 +297,23 @@ footer { display: flex; justify-content: space-between; align-items: flex-end; g
   .intro h2, .gh-en { font-size: 15vw; }
   .js .group { min-height: 56vh; padding-top: 2vh; }
   .legend { grid-template-columns: 1fr 1fr; column-gap: 20px; }
+  .about, .skillset { padding: 10vh 6vw; }
+  .cat { grid-template-columns: 1fr; row-gap: 10px; padding: 20px 0; }
+  .cat dt small { display: inline; margin-left: 10px; }
+  .hello { padding-top: 9vh; }
+  .hello .links { text-align: left; }
+  .hi { gap: 16px; }
+  .hello .avatar { width: 13vw; }
+  .hello .big { font-size: min(14vw, 96px); gap: .18em; }   /* 头像 + SAY HELLO + 箭头，一行正好放下 */
+  footer { font-size: 10px; letter-spacing: .06em; padding-top: 24vh; flex-direction: column; align-items: center; gap: 10px; }   /* 手机窄，两行小字叠在按钮上面会打架，放到最底下 */
+  #again { bottom: calc(5vh + 50px); }
   .status { font-size: 13px; flex-wrap: wrap; }
   .name-meta { font-size: 11px; }
   .name-meta .cn { font-size: 16px; }
 }
 /* 减少动画：跟随系统设置（site.js 也会读这个设置，关掉开场和流星） */
 @media (prefers-reduced-motion: reduce) {
-  .js .row, .js .row-body, .main, .comet { transition: none; }
+  .js .row, .js .rise, .js .row-body, .main, .comet { transition: none; }
+  .marquee { animation: none; }
   .pulse::after, .js .status .text::after { animation: none; }
 }
