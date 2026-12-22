@@ -274,3 +274,23 @@ def test_starmap_links_both_ways(client, make_entry):
     out = build_files()
     assert 'href="starmap.html"' in out["index.html"].decode() and 'id="atlas"' in out["index.html"].decode()
     assert 'class="back" href="index.html#atlas"' in out["starmap.html"].decode()
+
+
+def test_write_only_touches_changed_files(tmp_path):
+    out = tmp_path / "site"
+    sitegen.write({"a.html": b"1", "files/f1.png": b"x", "files/f2.png": b"y"}, out)
+    before = (out / "a.html").stat().st_mtime_ns
+    sitegen.write({"a.html": b"1", "files/f1.png": b"z"}, out)
+    assert (out / "a.html").stat().st_mtime_ns == before
+    assert sorted(p.name for p in out.rglob("*") if p.is_file()) == ["a.html", "f1.png"]
+    assert (out / "files/f1.png").read_bytes() == b"z"
+
+
+def test_preview_opened_many_times_at_once(client, make_entry):
+    from concurrent.futures import ThreadPoolExecutor
+    eid = make_entry(kind="project", title="预览项目")
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    urls = ["/site/preview/", "/site/preview/assets/site.css", "/site/preview/data/graph.json"] * 8
+    client.get(urls[0])
+    with ThreadPoolExecutor(8) as pool:
+        assert {r.status_code for r in pool.map(client.get, urls)} == {200}

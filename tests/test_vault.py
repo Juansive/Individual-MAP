@@ -197,3 +197,24 @@ def test_organize_keeps_files_edited_by_user(client, make_entry):
     (config.VAULT_DIR / second.stored_path).unlink()
     assert "有 1 个文件在归档和回收文件夹里都找不到" in client.post("/vault/organize").text
     assert client.get(f"/files/{first.id}").content == b"edited"
+
+
+@pytest.mark.parametrize("name, mime, inline", [
+    ("a.png", "image/png", True), ("a.webp", "image/webp", True), ("a.pdf", "application/pdf", True),
+    ("a.txt", "text/plain; charset=utf-8", True), ("a.html", "text/html; charset=utf-8", False),
+    ("a.svg", "image/svg+xml", False), ("a.xhtml", "application/xhtml+xml", False), ("a.docx", None, False),
+])
+def test_only_safe_files_open_in_browser(client, make_entry, name, mime, inline):
+    """网页、SVG 能带脚本，只能下载，不在本站打开；网站预览和发布清单里也一样。"""
+    eid = make_entry(kind="project", title="项目", files=[("files", (name, b"<script>1</script>", "text/html"))])
+    [att] = attachments()
+    client.post(f"/entries/{eid}/visibility", data={"value": "public"})
+    client.post(f"/files/{att.id}/visibility", data={"value": "public"})
+    client.get("/site/preview/")
+    published = f"files/f{att.id}.{name.split('.')[1]}"
+    for url in (f"/files/{att.id}", f"/site/preview/{published}", f"/site/preview/{published.replace('files', 'Files')}",
+                f"/site/preview/assets/%2e%2e/{published}", f"/site/publish/file/{published}"):
+        resp = client.get(url)
+        assert resp.status_code == 200 and resp.headers["x-content-type-options"] == "nosniff"
+        assert resp.headers["content-disposition"].startswith("inline" if inline else "attachment"), url
+        assert mime is None or resp.headers["content-type"] == mime

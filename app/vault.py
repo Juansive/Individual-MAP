@@ -24,6 +24,8 @@ from app.config import TRASH_DIR, VAULT_DIR
 from app.dates import parse_month, year_of
 from app.models import VIS_DEFAULT, VIS_PRIVATE, VIS_PUBLIC, Attachment, Entry, kind_of
 
+mimetypes.add_type("image/webp", ".webp")  # Python 3.12 还不认识 WebP
+
 INBOX_FOLDER = "_待归类"
 PRIVATE_FOLDER = "_私密"
 _INVALID = re.compile(r'[\\/:*?"<>|\s\x00-\x1f]+')

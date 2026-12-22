@@ -1,6 +1,7 @@
 """个人主页设置：个人资料、头像、批量设置公开 / 私密、汇总与提醒、备份里带上头像。"""
 import zipfile
 
+import pytest
 from sqlmodel import Session
 
 from app import config
@@ -57,14 +58,12 @@ def test_avatar_upload_replace_remove(client):
     assert first and (config.PROFILE_DIR / first).exists()
     assert client.get("/site/avatar").content == png(b"1")
 
-    import time
-    time.sleep(1.1)  # 文件名精确到秒
     client.post("/site/profile", data={"name": "A"}, files={"avatar": ("me2.png", png(b"2"), "image/png")})
     second = profile().avatar
     assert second != first and not (config.PROFILE_DIR / first).exists()  # 旧头像删掉了
 
     resp = client.post("/site/profile", data={"name": "A"}, files={"avatar": ("x.txt", b"hello", "text/plain")})
-    assert "头像只支持" in resp.text and profile().avatar == second
+    assert "头像没有换" in resp.text and profile().avatar == second
 
     client.post("/site/profile", data={"name": "A", "remove_avatar": "1"})
     assert profile().avatar == "" and not (config.PROFILE_DIR / second).exists()
@@ -123,3 +122,18 @@ def test_summary_counts_and_featured_warning(client, make_entry):
     page = client.get("/site?show=default").text
     assert "校奖" in page and "国奖" not in page
     assert entry(other).visibility == VIS_DEFAULT
+
+
+@pytest.mark.parametrize("upload, reason", [
+    (("x.txt", b"hello", "text/plain"), "只支持 PNG"),
+    (("big.png", png(b"0" * (5 * 1024 * 1024)), "image/png"), "太大了"),
+])
+def test_bad_avatar_keeps_other_changes(client, upload, reason):
+    """头像不能用时，同一页填的资料照样保存，原来的头像不动。"""
+    client.post("/site/profile", data={"name": "旧名字"}, files={"avatar": ("me.png", png(b"1"), "image/png")})
+    old = profile().avatar
+    resp = client.post("/site/profile", data={"name": "新名字", "bio": "写了很久的简介"}, files={"avatar": upload})
+    assert "个人资料已保存" in resp.text and "头像没有换" in resp.text and reason in resp.text
+    p = profile()
+    assert (p.name, p.bio, p.avatar) == ("新名字", "写了很久的简介", old)
+    assert client.get("/site/avatar").content == png(b"1")

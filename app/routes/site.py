@@ -10,13 +10,14 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app import publish, sitegen, visibility
 from app.config import PROFILE_DIR, SITE_DIR
 from app.db import get_session
 from app.models import ENTRY_KINDS, PROFILE_STATUSES, VIS_PRIVATE, VIS_PUBLIC, Entry, Profile, kind_of
-from app.web import redirect, sort_entries, templates
+from app.web import file_response, redirect, sort_entries, templates
 
 router = APIRouter()
 
@@ -92,34 +93,32 @@ async def save_profile(request: Request, session: Session = Depends(get_session)
     profile.status = status if status in PROFILE_STATUSES else ""
 
     msg = "个人资料已保存"
+    old_avatar = profile.avatar
     upload = form.get("avatar")
     if form.get("remove_avatar"):
-        remove_avatar(profile)
+        profile.avatar = ""
         msg += "，头像已删除"
     elif isinstance(upload, UploadFile) and upload.filename:
         data = await upload.read()
         ext = AVATAR_TYPES.get(upload.content_type or "")
+        # 头像不能用时只跳过头像，其他资料照样保存
         if ext is None:
-            return redirect("/site", "头像只支持 PNG、JPG、WebP、GIF 图片")
-        if len(data) > AVATAR_MAX:
-            return redirect("/site", "头像图片太大了，请换一张 5 MB 以内的")
-        remove_avatar(profile)
-        # 文件名带时间：换了头像浏览器不会还显示旧的
-        profile.avatar = f"avatar_{datetime.now():%Y%m%d%H%M%S}{ext}"
-        PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-        (PROFILE_DIR / profile.avatar).write_bytes(data)
-        msg += "，头像已更新"
+            msg += "，但头像没有换：只支持 PNG、JPG、WebP、GIF 图片"
+        elif len(data) > AVATAR_MAX:
+            msg += "，但头像没有换：图片太大了，请换一张 5 MB 以内的"
+        else:
+            # 文件名带时间：换了头像浏览器不会还显示旧的
+            profile.avatar = f"avatar_{datetime.now():%Y%m%d%H%M%S%f}{ext}"
+            PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+            (PROFILE_DIR / profile.avatar).write_bytes(data)
+            msg += "，头像已更新"
 
     profile.updated_at = datetime.now()
     session.add(profile)
     session.commit()
+    if old_avatar and old_avatar != profile.avatar:  # 保存成功了再删旧头像
+        (PROFILE_DIR / old_avatar).unlink(missing_ok=True)
     return redirect("/site", msg)
-
-
-def remove_avatar(profile: Profile) -> None:
-    if profile.avatar:
-        (PROFILE_DIR / profile.avatar).unlink(missing_ok=True)
-        profile.avatar = ""
 
 
 @router.get("/site/avatar")
@@ -171,7 +170,13 @@ def preview(path: str, session: Session = Depends(get_session)):
     target = (SITE_DIR / (path or "index.html")).resolve()
     if not target.is_relative_to(SITE_DIR.resolve()) or not target.is_file():
         raise HTTPException(404, "网站里没有这个文件")
-    return FileResponse(target, headers={"Cache-Control": "no-store"})
+    # 证明文件：和素材库里打开时一样，网页类的不直接运行。按真实位置判断，地址写成 Files/ 也一样（Windows 不分大小写）
+    if target.relative_to(SITE_DIR.resolve()).parts[0].lower() == "files":
+        response = file_response(target)
+    else:
+        response = FileResponse(target)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @router.post("/site/publish-settings")
@@ -214,7 +219,7 @@ def publish_file(path: str, session: Session = Depends(get_session)):
     for it in data.entries:
         for f in it.files:
             if f.path == path:
-                return FileResponse(f.source)
+                return file_response(f.source)
     raise HTTPException(404, "没有这个文件")
 
 
@@ -224,7 +229,8 @@ async def do_publish(request: Request, session: Session = Depends(get_session)):
     if form.get("confirm_all") != "1":
         return redirect("/site/publish", "请先勾选“我确认以上内容可以公开”")
     try:
-        changed, _ = publish.publish(session, set(form.getlist("ack")))
+        # git 要等网络，放到后台线程里跑，不然发布时整个程序都没有响应
+        changed, _ = await run_in_threadpool(publish.publish, session, set(form.getlist("ack")))
     except publish.PublishError as e:
         return redirect("/site/publish", f"发布失败：{e}")
     state = publish.get_state(session)

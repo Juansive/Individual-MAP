@@ -9,11 +9,12 @@
 graph.json 由星图接口的 build_graph() 生成后再“消毒”：去掉本地链接、待完善、升级提示，
 卫星里的文件名换成只算公开文件（原来的卫星会带上所有证明文件的原始文件名）。
 
-生成出来的网站不要手改：每次生成都会整个覆盖（.git 文件夹保留，发布时要用）。
+生成出来的网站不要手改：每次生成都会按素材库的内容覆盖（.git 文件夹保留，发布时要用）。
 """
 import json
 import re
-import shutil
+import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,7 @@ GRAPH_ASSETS = {
     "assets/graph.css": STATIC_DIR / "graph.css",
 }
 KEEP = {".git"}  # 重新生成时保留的东西
+SITE_LOCK = threading.RLock()  # 改 data/site/ 里的文件时要拿着它，预览和发布不会互相打断
 SKILL_EN = {"tech": "TECH", "tool": "TOOLS", "language": "LANGUAGES", "soft": "SOFT SKILLS", "": "OTHERS"}
 MAX_RELATED = 6  # 网站星图上，选中一条经历时最多连几条弧线（再多就看不清了）
 # 网站上每种经历类型的英文组名（新设计里组名用超大英文字）
@@ -297,20 +299,34 @@ def render(data: SiteData) -> dict[str, bytes]:
     return out
 
 
+def _delete(path: Path) -> None:
+    """删除不再需要的文件。浏览器正在读它时 Windows 不让删，稍等再试；还是删不掉就报错，免得撤下的文件又被发布出去。"""
+    for _ in range(20):
+        try:
+            return path.unlink(missing_ok=True)
+        except PermissionError:
+            time.sleep(0.1)
+    path.unlink(missing_ok=True)
+
+
 def write(files: dict[str, bytes], out_dir: Path = SITE_DIR) -> None:
-    """把网站写到 out_dir：先清空（保留 .git），再写入全部文件。"""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for child in out_dir.iterdir():
-        if child.name in KEEP:
-            continue
-        if child.is_dir():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
-    for rel, content in files.items():
-        path = out_dir / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+    """把网站写到 out_dir，写完后里面正好是这些文件（保留 .git）。
+
+    只动有变化的文件，不先清空：几个预览同时打开时，正在读的文件不会突然消失。
+    """
+    with SITE_LOCK:
+        for rel, content in files.items():
+            path = out_dir / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.is_file() or path.read_bytes() != content:
+                path.write_bytes(content)
+        old = [p for p in out_dir.rglob("*") if p.relative_to(out_dir).parts[0] not in KEEP]
+        for path in sorted(old, key=lambda p: len(p.parts), reverse=True):  # 先文件后文件夹
+            if path.is_dir():
+                if not any(path.iterdir()):
+                    path.rmdir()
+            elif path.relative_to(out_dir).as_posix() not in files:
+                _delete(path)
 
 
 def build(session: Session, out_dir: Path = SITE_DIR) -> SiteData:

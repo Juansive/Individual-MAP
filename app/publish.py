@@ -4,7 +4,8 @@
 1. diff()：和上次发布时的内容比较，列出这次新公开 / 改过 / 撤下的经历和文件、改过的个人资料。
    会公开的文字和原文件名里有身份证、合同这类词，或者像手机号、身份证号的标红；
    去不掉附带信息的文件也标红（第二道保险），发布页上必须逐条勾选确认。
-2. publish()：生成网站到 data/site/ → 在那里用 git 提交 → 推送到用户填的仓库。
+2. publish()：在 data/site/ 里先接上远端历史 → 生成网站、用 git 提交 → 推送到用户填的仓库。
+   等网络可能要很久，所以路由把它放到后台线程里跑，发布时其他页面照常能用；同一时间只允许发布一次。
    推送前先拉取远端分支并 `git reset --soft` 到它上面，在远端历史后面接着提交，不需要强制推送，
    远端原有的提交（比如 GitHub 建仓库时自动生成的 README）也不会丢。
    登录交给本机的 git（Windows 上是 Git Credential Manager，第一次会弹窗登录 GitHub），程序里不存任何密码或令牌。
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +33,7 @@ ENTRY_FIELDS = {"title": "标题", "kind": "类型", "org": "机构", "role": "�
                 "description": "描述", "highlights": "成果要点", "skills": "技能", "featured": "代表作", "links": "关联"}
 _NUMBERS = {"疑似手机号": re.compile(r"(?<!\d)1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)"),
             "疑似身份证号": re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")}
+_publishing = threading.Lock()  # 同一时间只能有一次发布
 GIT_TIMEOUT = 180  # 秒；第一次推送可能要等用户在弹窗里登录
 
 
@@ -221,8 +224,9 @@ def git(*args: str, cwd: Path = SITE_DIR, check: bool = True) -> subprocess.Comp
     return result
 
 
-def push_site(repo_url: str, branch: str, message: str) -> bool:
-    """把 data/site/ 提交并推送到仓库。返回这次有没有新提交（内容没变就不提交）。"""
+def push_site(files: dict[str, bytes], repo_url: str, branch: str, message: str) -> bool:
+    """把网站写到 data/site/，提交并推送到仓库。返回这次有没有新提交（内容没变就不提交）。"""
+    SITE_DIR.mkdir(parents=True, exist_ok=True)
     if not (SITE_DIR / ".git").exists():
         git("init")
     git("checkout", "-B", branch)  # 本地分支名和要推送的分支一致
@@ -236,6 +240,15 @@ def push_site(repo_url: str, branch: str, message: str) -> bool:
     elif "couldn't find remote ref" not in fetched.stderr.lower():
         raise PublishError(f"连不上仓库：{fetched.stderr.strip()[-400:]}")
 
+    # 写文件到提交这一段不能被预览打断；等网络的步骤（拉取、推送）放在外面，不耽误预览
+    with sitegen.SITE_LOCK:
+        sitegen.write(files)
+        changed = _commit(message)
+    git("push", "origin", f"HEAD:refs/heads/{branch}")
+    return changed
+
+
+def _commit(message: str) -> bool:
     git("add", "-A")
     has_head = git("rev-parse", "--verify", "HEAD", check=False).returncode == 0
     changed = not has_head or git("diff", "--cached", "--quiet", check=False).returncode != 0
@@ -246,12 +259,20 @@ def push_site(repo_url: str, branch: str, message: str) -> bool:
             if "user.email" in err or "user.name" in err or "identity" in err.lower():
                 raise PublishError("git 还没设置用户名和邮箱，先在命令行运行 git config --global user.name 和 user.email")
             raise PublishError(f"git commit 失败：{err[-400:]}")
-    git("push", "origin", f"HEAD:refs/heads/{branch}")
     return changed
 
 
 def publish(session: Session, acked: set[str]) -> tuple[bool, Diff]:
     """发布。acked：发布页上勾选确认过的标红项。返回 (有没有新提交, 这次的变化)。"""
+    if not _publishing.acquire(blocking=False):
+        raise PublishError("上一次发布还没结束，等它完成再试")
+    try:
+        return _publish(session, acked)
+    finally:
+        _publishing.release()
+
+
+def _publish(session: Session, acked: set[str]) -> tuple[bool, Diff]:
     state = get_state(session)
     error = validate_repo_url(state.repo_url)
     if error:
@@ -261,8 +282,7 @@ def publish(session: Session, acked: set[str]) -> tuple[bool, Diff]:
     if missing:
         raise PublishError(f"还有标红的内容没确认：{'、'.join(missing)}")
 
-    sitegen.write(sitegen.render(data))
-    changed = push_site(state.repo_url, state.branch or "main", f"更新个人网站 {datetime.now():%Y-%m-%d %H:%M}")
+    changed = push_site(sitegen.render(data), state.repo_url, state.branch or "main", f"更新个人网站 {datetime.now():%Y-%m-%d %H:%M}")
 
     state.last_snapshot = json.dumps(snap, ensure_ascii=False)
     state.last_published_at = datetime.now()

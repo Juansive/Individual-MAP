@@ -1,8 +1,10 @@
 """页面渲染和路由共用的小工具。"""
+import mimetypes
+from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, func, select
 from starlette.datastructures import FormData, UploadFile
@@ -63,6 +65,22 @@ def redirect(url: str, msg: str = "") -> RedirectResponse:
         url, hash_, anchor = url.partition("#")
         url += ("&" if "?" in url else "?") + "msg=" + quote(msg) + hash_ + anchor
     return RedirectResponse(url, status_code=303)
+
+
+# 可以直接在浏览器里打开的文件类型。网页、SVG 这类能带脚本的不在里面：
+# 在本站打开的话，里面的脚本能读到整个素材库
+_INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif",
+                 "application/pdf", "text/plain"}
+
+
+def file_response(path: Path, name: str = "", mime: str = "") -> FileResponse:
+    """返回一个证明文件：图片、PDF、纯文本、音视频直接打开，其他一律下载。"""
+    if mime in ("", "application/octet-stream"):
+        mime = mimetypes.guess_type(name or path.name)[0] or "application/octet-stream"
+    inline = mime in _INLINE_TYPES or mime.startswith(("audio/", "video/"))
+    return FileResponse(path, media_type=mime, filename=name or path.name,
+                        content_disposition_type="inline" if inline else "attachment",
+                        headers={"X-Content-Type-Options": "nosniff"})  # 不让浏览器自己猜类型
 
 
 def back_to(form, default: str = "/") -> str:

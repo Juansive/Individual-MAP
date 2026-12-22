@@ -4,13 +4,12 @@ import subprocess
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
 from sqlmodel import Session
 
 from app import vault
 from app.db import get_session
 from app.models import VIS_PRIVATE, Attachment, Entry
-from app.web import back_to, get_or_404, redirect, save_form_files
+from app.web import back_to, file_response, get_or_404, redirect, save_form_files
 
 router = APIRouter()
 
@@ -21,8 +20,7 @@ def view_file(att_id: int, session: Session = Depends(get_session)):
     path = vault.file_path(att)
     if not path.exists():
         raise HTTPException(404, "文件不在原来的位置了。到「导出与备份」点「整理全部文件」，可以按内容找回")
-    return FileResponse(path, media_type=att.mime, filename=att.original_name,
-                        content_disposition_type="inline")
+    return file_response(path, att.original_name, att.mime)
 
 
 @router.post("/entries/{entry_id}/files")

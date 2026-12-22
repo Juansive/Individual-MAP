@@ -1,5 +1,7 @@
 """一键发布：仓库地址检查、发布清单（标红必须确认）、推送到本地的裸仓库、接在远端历史后面。"""
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlmodel import Session, select
@@ -214,3 +216,30 @@ def test_old_snapshot_and_reused_file_id():
     d = publish.diff({"entries": {"1": "甲"}, "files": {"files/f1.png": {"name": "a.png", "entry": "甲"}}}, new)
     assert [f[0] for f in d.changed_entries[0].fields] == ["描述"] and len(d.added_files) == 1
     assert publish.diff(new, new).empty
+
+
+def test_other_pages_work_while_publishing(client, make_entry, remote, monkeypatch):
+    """等网络时其他页面和预览照常打开；这时再点一次发布会被挡住。"""
+    eid = make_entry(kind="project", title="项目A")
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    set_repo(client, remote)
+    waiting, go = threading.Event(), threading.Event()
+    real_git = publish.git
+
+    def slow_git(*args, **kwargs):
+        if args[0] == "push":
+            waiting.set()
+            assert go.wait(20)
+        return real_git(*args, **kwargs)
+    monkeypatch.setattr(publish, "git", slow_git)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(do_publish, client)
+        try:
+            assert waiting.wait(20)
+            page = pool.submit(lambda: (client.get("/").status_code, client.get("/site/preview/").status_code,
+                                        do_publish(client).text)).result(timeout=10)
+        finally:
+            go.set()
+        assert page[:2] == (200, 200) and "上一次发布还没结束" in page[2]
+        assert "已发布" in first.result(timeout=20).text
+    assert "没有变化" in do_publish(client).text  # 锁已放开，能再发布
