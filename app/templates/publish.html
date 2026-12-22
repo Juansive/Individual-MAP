@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}发布个人网站{% endblock %}
+{% block content %}
+<div class="page-head">
+  <a class="back" href="/site#publish">← 个人主页</a>
+  <h1>发布清单</h1>
+  <p class="muted">发布前最后看一眼：下面是{{ '第一次发布，网站上的全部内容' if changes.first_time else '和上次发布相比的变化' }}。<b>标红的</b>名字看起来像私人资料，必须逐条勾选才能发布。</p>
+</div>
+
+{% if repo_error %}
+  <div class="notice">还不能发布：{{ repo_error }}。先到 <a href="/site#publish">个人主页 → 发布设置</a> 填好仓库地址。</div>
+{% endif %}
+
+<form method="post" action="/site/publish" class="publish-form">
+  {% if changes.flagged %}
+  <section class="card flagged-card">
+    <h2>⚠ 需要逐条确认 <span class="muted small">{{ changes.flagged | length }}</span></h2>
+    <ul class="change-list">
+      {% for c in changes.flagged %}
+        <li class="flagged">
+          <label><input type="checkbox" name="ack" value="{{ c.key }}" required>
+            {% if c.path and preview_files[c.path].is_image %}<img src="/site/publish/file/{{ c.path }}" alt="" class="thumb">{% endif %}
+            <b>{{ c.label }}</b></label>
+          <span class="small">含「{{ c.flagged }}」{% if c.detail %} · {{ c.detail }}{% endif %}</span>
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="muted small">确定要公开就勾上；不想公开的，到经历详情页取消公开，再回来发布。</p>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    {% if changes.empty %}
+      <p class="muted">和上次发布相比没有变化。仍然可以重新发布一次（比如换了仓库地址）。</p>
+    {% endif %}
+    {% if changes.added_entries %}
+      <h2>🌐 {{ '会公开的经历' if changes.first_time else '新公开的经历' }} <span class="muted small">{{ changes.added_entries | length }}</span></h2>
+      <ul class="change-list">{% for c in changes.added_entries %}<li class="{{ 'flagged' if c.flagged }}">{{ c.label }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if changes.added_files %}
+      <h2>📎 {{ '会公开的证明文件' if changes.first_time else '新公开的证明文件' }} <span class="muted small">{{ changes.added_files | length }}</span></h2>
+      <ul class="change-list files">
+        {% for c in changes.added_files %}
+          <li class="{{ 'flagged' if c.flagged }}">
+            {% if preview_files[c.path].is_image %}<img src="/site/publish/file/{{ c.path }}" alt="" class="thumb">{% else %}<span class="thumb ext">📄</span>{% endif %}
+            <span>{{ c.label }} <span class="muted small">{{ c.detail }}</span></span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if changes.removed_entries or changes.removed_files %}
+      <h2>↩ 会从网站上撤下</h2>
+      <ul class="change-list">
+        {% for t in changes.removed_entries %}<li>经历：{{ t }}</li>{% endfor %}
+        {% for t in changes.removed_files %}<li>文件：{{ t }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+    {% if changes.profile_changes %}
+      <h2>👤 个人资料有改动</h2>
+      <p>{{ changes.profile_changes | join('、') }}</p>
+    {% endif %}
+
+    <div class="publish-target">
+      推送到 <code>{{ state.repo_url or '（未设置）' }}</code> 的 <code>{{ state.branch or 'main' }}</code> 分支{% if site_url %}，网址 <a href="{{ site_url }}" target="_blank" rel="noopener">{{ site_url }}</a>{% endif %}。
+      <a href="/site/preview/" target="_blank" rel="noopener">先预览一下 ↗</a>
+    </div>
+    <label class="check confirm-all"><input type="checkbox" name="confirm_all" value="1" required> 我确认以上内容可以公开</label>
+    <div class="form-actions">
+      <button class="btn primary" {{ 'disabled' if repo_error }}>🚀 发布</button>
+      <span class="muted small">第一次推送时，Windows 可能会弹窗让你登录 GitHub。</span>
+    </div>
+  </section>
+</form>
+{% endblock %}

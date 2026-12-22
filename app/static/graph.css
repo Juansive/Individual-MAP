@@ -296,3 +296,16 @@ body.immersive .immersive-exit:hover { opacity: 1; }
   .bottom-left { display: none; }
   .panel { top: auto; left: 16px; width: auto; height: 50vh; }
 }
+
+/* 详情面板：个人网站的公开 / 私密开关 */
+.vis-switch { display: inline-flex; border: 1px solid var(--glass-border); border-radius: 8px; overflow: hidden; }
+.vis-switch button {
+  border: 0; border-right: 1px solid var(--glass-border); background: rgba(255, 255, 255, .04);
+  padding: 5px 10px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer;
+}
+.vis-switch button:last-child { border-right: 0; }
+.vis-switch button:hover:not(:disabled) { color: var(--text); background: rgba(255, 255, 255, .1); }
+.vis-switch button:disabled { cursor: default; }
+.vis-switch button.on { color: var(--text); background: rgba(255, 255, 255, .14); font-weight: 600; }
+.vis-switch button.on.public { color: #7ee2b8; background: rgba(126, 226, 184, .16); }
+.vis-switch button.on.private { color: #c9b5ff; background: rgba(201, 181, 255, .16); }

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "_macros.html" import file_tile, file_vis_actions, entry_card %}
+{% block title %}私密文件夹{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>🔒 私密文件夹</h1>
+  <p class="muted">身份证、护照、合同这类私人资料放在这里，<b>永远不会出现在个人网站上</b>；想公开或移出，都要再确认一次。文件名像这类资料的，上传时会自动放进来。在其他页面，也可以把文件或经历直接拖到顶部的「🔒 私密」上。</p>
+</div>
+
+<form class="card" method="post" action="/private/upload" enctype="multipart/form-data">
+  <label class="dropzone private-drop" data-autosubmit>
+    <input type="file" name="files" multiple>
+    <span class="dz-text">把私密文件拖到这里，或点击选择，自动保存</span>
+  </label>
+</form>
+
+<div class="toolbar private-toolbar">
+  {% if scan %}
+    <a class="btn small" href="/private">收起扫描结果</a>
+  {% else %}
+    <a class="btn small" href="/private?scan=1">🔍 扫描已有文件</a>
+    <span class="muted small">找出还没放进来、但文件名像身份证、护照这类资料的老文件</span>
+  {% endif %}
+</div>
+
+{% if scan %}
+  <section class="card scan-card">
+    {% if suspects %}
+      <form method="post" action="/private/lock-files">
+        <h2>疑似私人资料 <span class="muted small">{{ suspects | length }}</span></h2>
+        <ul class="scan-list">
+          {% for att, word in suspects %}
+            <li>
+              <label>
+                <input type="checkbox" name="att_id" value="{{ att.id }}" checked>
+                <a href="/files/{{ att.id }}" target="_blank" rel="noopener">{{ att.original_name }}</a>
+              </label>
+              <span class="muted small">文件名含「{{ word }}」 · {% if att.entry %}在「{{ att.entry.title }}」下{% else %}在待归类{% endif %}</span>
+            </li>
+          {% endfor %}
+        </ul>
+        <button class="btn primary small">🔒 勾选的放进私密文件夹</button>
+      </form>
+    {% else %}
+      <p class="muted">没有发现疑似私人资料的文件 👍</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if not (loose_files or entry_files or entries) %}
+  <div class="empty">私密文件夹是空的。</div>
+{% endif %}
+
+{% if loose_files %}
+  <h2 class="section-title">私密文件 <span class="muted small">{{ loose_files | length }}</span></h2>
+  <div class="file-grid wide">
+    {% for att in loose_files %}
+      {% call file_tile(att, '/private') %}{{ file_vis_actions(att, '/private') }}{% endcall %}
+    {% endfor %}
+  </div>
+{% endif %}
+
+{% if entry_files %}
+  <h2 class="section-title">挂在经历下的私密文件 <span class="muted small">{{ entry_files | length }}</span></h2>
+  <div class="file-grid wide">
+    {% for att in entry_files %}
+      {% call file_tile(att, '/private') %}
+        <div class="file-sub">属于 <a href="/entries/{{ att.entry.id }}">{{ att.entry.title }}</a></div>
+        {{ file_vis_actions(att, '/private') }}
+      {% endcall %}
+    {% endfor %}
+  </div>
+{% endif %}
+
+{% if entries %}
+  <h2 class="section-title">私密经历 <span class="muted small">{{ entries | length }}</span></h2>
+  <p class="muted small">这些经历和它们的证明文件都不会出现在个人网站上。到详情页可以移出。</p>
+  <div class="year-items">
+    {% for e in entries %}{{ entry_card(e) }}{% endfor %}
+  </div>
+{% endif %}
+{% endblock %}

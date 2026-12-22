@@ -3,6 +3,7 @@
 文件统一存到 data/vault/ 下：
     vault/2024/奖项荣誉/2024-05_数学建模省一等奖_证书.jpg
     vault/_待归类/扫描件001.pdf
+    vault/_私密/身份证正面.jpg      （私密、且没归到条目的文件）
 同一个文件（内容相同）只存一份；删除时移到 data/trash/，不直接删掉。
 """
 import hashlib
@@ -16,9 +17,10 @@ from typing import Optional
 from sqlmodel import Session, select
 
 from app.config import TRASH_DIR, VAULT_DIR
-from app.models import Attachment, Entry, kind_of
+from app.models import VIS_DEFAULT, VIS_PRIVATE, VIS_PUBLIC, Attachment, Entry, kind_of
 
 INBOX_FOLDER = "_待归类"
+PRIVATE_FOLDER = "_私密"
 _INVALID = re.compile(r'[\\/:*?"<>|\s]+')
 
 
@@ -28,9 +30,10 @@ def safe_name(text: str, max_len: int = 40) -> str:
     return text[:max_len] or "未命名"
 
 
-def folder_for(entry: Optional[Entry]) -> Path:
+def folder_for(entry: Optional[Entry], private: bool = False) -> Path:
+    """文件应该放的文件夹。挂在条目下的私密文件留在条目的文件夹里，只有没归类的才放进 _私密。"""
     if entry is None:
-        return Path(INBOX_FOLDER)
+        return Path(PRIVATE_FOLDER if private else INBOX_FOLDER)
     year = entry.start[:4] if entry.start else "未注明年份"
     return Path(year) / safe_name(kind_of(entry.kind).label)
 
@@ -63,14 +66,14 @@ def find_by_hash(session: Session, digest: str) -> Optional[Attachment]:
 
 
 def save_upload(session: Session, data: bytes, original_name: str,
-                entry: Optional[Entry]) -> tuple[Attachment, bool]:
-    """保存上传的文件。返回 (附件, 是否新建)；内容重复时返回已有的附件。"""
+                entry: Optional[Entry], private: bool = False) -> tuple[Attachment, bool]:
+    """保存上传的文件。返回 (附件, 是否新建)；内容重复时返回已有的附件。private=True 时存为私密文件。"""
     digest = hashlib.sha256(data).hexdigest()
     existing = find_by_hash(session, digest)
     if existing:
         return existing, False
 
-    folder = VAULT_DIR / folder_for(entry)
+    folder = VAULT_DIR / folder_for(entry, private)
     folder.mkdir(parents=True, exist_ok=True)
     path = unique_path(folder, name_for(entry, original_name))
     att = Attachment(
@@ -80,6 +83,7 @@ def save_upload(session: Session, data: bytes, original_name: str,
         sha256=digest,
         mime=mimetypes.guess_type(original_name)[0] or "application/octet-stream",
         size=len(data),
+        visibility=VIS_PRIVATE if private else VIS_DEFAULT,
     )
     session.add(att)
     session.flush()  # 先确认数据库能写入，再落盘，避免留下没有记录的孤儿文件
@@ -88,9 +92,12 @@ def save_upload(session: Session, data: bytes, original_name: str,
 
 
 def assign(att: Attachment, entry: Optional[Entry]) -> None:
-    """把文件归到某个条目（entry 为 None 则放回待归类），同时移动到对应文件夹。"""
+    """把文件归到某个条目（entry 为 None 则放回待归类，私密文件放回私密文件夹），同时移动到对应文件夹。"""
+    # 公开的文件要求所属经历也公开：换到没公开的经历（或放回待归类）就取消公开
+    if att.visibility == VIS_PUBLIC and (entry is None or entry.visibility != VIS_PUBLIC):
+        att.visibility = VIS_DEFAULT
     src = file_path(att)
-    folder = VAULT_DIR / folder_for(entry)
+    folder = VAULT_DIR / folder_for(entry, att.visibility == VIS_PRIVATE)
     folder.mkdir(parents=True, exist_ok=True)
     dest = unique_path(folder, name_for(entry, att.original_name))
     if src.exists():
@@ -101,7 +108,7 @@ def assign(att: Attachment, entry: Optional[Entry]) -> None:
 
 def expected_path(att: Attachment) -> Path:
     """按当前条目信息，这个文件“应该”放在哪（相对 vault）。"""
-    return folder_for(att.entry) / name_for(att.entry, att.original_name)
+    return folder_for(att.entry, att.visibility == VIS_PRIVATE) / name_for(att.entry, att.original_name)
 
 
 def is_organized(att: Attachment) -> bool:
@@ -133,10 +140,10 @@ def organize_all(session: Session) -> tuple[int, int]:
 
 
 def prune_empty_dirs() -> None:
-    """文件移走后留下的空文件夹顺手删掉（待归类文件夹保留）。"""
+    """文件移走后留下的空文件夹顺手删掉（待归类、私密文件夹保留）。"""
     dirs = sorted((p for p in VAULT_DIR.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True)
     for d in dirs:
-        if d.name != INBOX_FOLDER and not any(d.iterdir()):
+        if d.name not in (INBOX_FOLDER, PRIVATE_FOLDER) and not any(d.iterdir()):
             d.rmdir()
 
 

@@ -3,3 +3,6 @@
 # 打包好的第三方库：不参与代码统计和差异对比
 app/static/vendor/** linguist-vendored -diff
 tools/graph-lib/package-lock.json -diff
+# 网站内嵌的字体文件（二进制，不做换行转换）
+*.ttf binary
+*.woff2 binary
