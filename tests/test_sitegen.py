@@ -68,7 +68,7 @@ def test_featured_section(client, make_entry):
     client.post(f"/entries/{star}/visibility", data={"value": VIS_PUBLIC})
     html = build_files()["index.html"].decode()
     # 代表作不单独成块，在列表里用金色标出（行带 featured，标题后有代表作徽记）
-    assert 'class="row featured"' in html and "代表作 · 星冠" in html
+    assert 'class="row featured"' in html and "Featured · Crown" in html
     assert "建模国一" in html and "没公开的代表作" not in html
 
 
@@ -118,7 +118,7 @@ def test_visitor_graph_is_sanitized(client, make_entry):
     node = nodes[f"entry:{pub}"]
     assert "url" not in node and "visibility" not in node
     assert node["issues"] == [] and node["nextSteps"] == [] and node["files"] == 1
-    assert "内部设计稿" not in raw and "公开截图" not in raw and "证明 1" in raw  # 公开文件也不带原文件名
+    assert "内部设计稿" not in raw and "公开截图" not in raw and "Proof 1" in raw  # 公开文件也不带原文件名
     assert all("url" not in n for n in graph["nodes"]) and "/entries/" not in raw
     assert all(n.get("nextSteps", []) == [] for n in graph["nodes"])
     # 星图页面和它要用的文件都在
@@ -158,8 +158,8 @@ def test_page_data_for_new_design(client, make_entry):
     assert [(e["no"], e["title"]) for e in d["entries"]] == [("01", "某大学"), ("02", "新项目"), ("03", "老项目")]
     new = d["entries"][1]
     assert new["skills"] == ["Python", "FastAPI"] and new["points"] == ["做了 3 个接口"]
-    assert new["fx"] == "spotlight" and new["fxName"] == "聚光灯"
-    assert new["files"] == [{"path": f"files/f{att_id('截图.png')}.png", "name": "证明 1", "image": True}]
+    assert new["fx"] == "spotlight" and new["fxName"] == "Spotlight"
+    assert new["files"] == [{"path": f"files/f{att_id('截图.png')}.png", "name": "Proof 1", "image": True}]
     assert 1 <= new["lv"] <= 5 and d["entries"][0]["end"] == "now"
     assert [e["date"] for e in d["entries"]] == ["2024.09 — NOW", "2026.01", "2025.03"]
     assert d["stats"] == {"years": 3, "since": 2024, "skills": 2, "featured": 1}
@@ -211,14 +211,14 @@ def test_page_data_related(client, make_entry):
     client.post(f"/entries/{a}/links", data={"relation": "produced", "target_id": str(hidden)})
 
     rel = {e["title"]: e["rel"] for e in page()["entries"]}
-    assert rel["甲"] == [{"id": 4, "why": "产出"}, {"id": 2, "why": "某大学"}, {"id": 3, "why": "SQL"}]
-    assert rel["丁"] == [{"id": 1, "why": "来自"}]
+    assert rel["甲"] == [{"id": 4, "why": "Led to"}, {"id": 2, "why": "某大学"}, {"id": 3, "why": "SQL"}]
+    assert rel["丁"] == [{"id": 1, "why": "Came from"}]
     assert rel["戊"] == []
 
 
 def test_split_bio():
     """简介第一句当引言大字，其余是正文；没有标点就整段当引言。"""
-    split = sitegen._split_bio
+    split = lambda bio: {k: v for k, v in sitegen._split_bio(bio).items() if k != "long"}
     assert split("我喜欢写后端。做过订单系统。\n也写前端") == {"lead": "我喜欢写后端。", "rest": "做过订单系统。\n也写前端"}
     assert split("I use Python 3.12 daily. Also Go.") == {"lead": "I use Python 3.12 daily.", "rest": "Also Go."}
     assert split("第一行\n第二行") == {"lead": "第一行", "rest": "第二行"}
@@ -294,3 +294,110 @@ def test_preview_opened_many_times_at_once(client, make_entry):
     client.get(urls[0])
     with ThreadPoolExecutor(8) as pool:
         assert {r.status_code for r in pool.map(client.get, urls)} == {200}
+
+
+def test_english_content_and_fallback(client, make_entry):
+    """填了英文的显示英文，没填的显示中文；同一机构填一次英文就够；级别、类型、关联自动翻译。"""
+    import json
+    client.post("/site/profile", data={"name": "张小明", "name_en": "Xiaoming Zhang", "bio": "中文简介。",
+                                       "bio_en": "I build backends. Also some frontend."})
+    a = make_entry(kind="project", title="校园二手平台", title_en="Campus Marketplace", org="星河大学", org_en="Galaxy University",
+                   role="负责人", role_en="Team Lead", level="国家级", start="2026-01", end="now", description="中文描述",
+                   description_en="A marketplace for students.", highlights="服务 2000 人", highlights_en="- Served 2,000 users",
+                   skills="数据分析")
+    b = make_entry(kind="award", title="只有中文的奖", org="星河大学", start="2025-01")
+    client.post("/skills/1/update", data={"name": "数据分析", "name_en": "Data Analysis"})
+    client.post(f"/entries/{a}/links", data={"relation": "produced", "target_id": str(b)})
+    for eid in (a, b):
+        client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+
+    d = page()
+    first, second = d["entries"]
+    assert (first["title"], first["org"], first["role"], first["level"]) == (
+        "Campus Marketplace", "Galaxy University", "Team Lead", "National")
+    assert first["desc"] == "A marketplace for students." and first["points"] == ["Served 2,000 users"]
+    assert first["skills"] == ["Data Analysis"] and first["rel"][0]["why"] == "Led to"
+    assert second["title"] == "只有中文的奖" and second["org"] == "Galaxy University"
+    assert d["about"]["lead"] == "I build backends."
+
+    files = build_files()
+    html = files["index.html"].decode()
+    assert '<html lang="en"' in html and "<title>Xiaoming Zhang" in html and "校园二手平台" not in html
+    graph = json.loads(files["data/graph.json"])
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    node = nodes[f"entry:{a}"]
+    assert (node["label"], node["period"], node["kindLabel"]) == ("Campus Marketplace", "2026.01 — NOW", "Projects")
+    assert nodes["me"]["label"] == "Xiaoming Zhang" and nodes["kind:award"]["label"] == "Honors"
+    assert {n["label"] for n in graph["nodes"] if n["type"] in ("org", "skill")} == {"Galaxy University", "Data Analysis"}
+    link = next(l for l in graph["links"] if l["type"] == "relation")
+    assert (link["outLabel"], link["inLabel"]) == ("Led to", "Came from")
+
+
+def test_private_org_english_not_leaked(client, make_entry):
+    """没公开的经历里填的英文机构名，不会借着“同一机构自动用上”跑到网站上。"""
+    pub = make_entry(kind="project", title="甲", org="某公司")
+    make_entry(kind="project", title="乙", org="某公司", org_en="Secret Codename Inc")
+    client.post(f"/entries/{pub}/visibility", data={"value": VIS_PUBLIC})
+    assert all(b"Secret Codename" not in content for content in build_files().values())
+
+
+def test_visitor_pages_have_no_chinese_ui(client):
+    """访客星图页面的界面文字全是英文（注释除外）；中英对照没有漏项。"""
+    from app import english
+    from app.levels import ENTRY_LEVEL_NAMES, EVOLUTION_PATHS, KIND_LEVEL_NAMES
+    from app.models import ENTRY_KINDS, FEATURED_STYLES, RELATIONS, SKILL_CATEGORIES
+    html = build_files()["starmap.html"].decode()
+    visible = re.sub(r"<style>.*?</style>|<!--.*?-->|//[^\n]*", "", html, flags=re.S)
+    assert not english.has_chinese(visible)
+    for en, zh in ((english.KIND_EN, ENTRY_KINDS), (english.SKILL_EN, SKILL_CATEGORIES), (english.FEATURED_EN, FEATURED_STYLES),
+                   (english.RELATION_EN, RELATIONS), (english.ENTRY_LEVEL_EN, ENTRY_LEVEL_NAMES),
+                   (english.KIND_LEVEL_EN, KIND_LEVEL_NAMES), (english.PATH_EN, EVOLUTION_PATHS)):
+        assert set(en) == set(zh)
+    assert all(len(english.PATH_EN[k][1]) == len(p.stage_names) for k, p in EVOLUTION_PATHS.items())
+
+
+def test_english_fields_survive_other_forms(client, make_entry):
+    """英文栏：编辑页能看到和修改；不带英文栏的提交不会清掉；会出现在发布清单里检查敏感内容。"""
+    from app import publish
+    from app.db import engine
+    eid = make_entry(kind="project", title="甲", title_en="Alpha", description_en="Call 13800000000")
+    assert 'value="Alpha"' in client.get(f"/entries/{eid}/edit").text
+    client.post(f"/entries/{eid}/edit", data={"kind": "project", "title": "甲改"})
+    client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    with Session(engine) as s:
+        d = publish.diff(None, publish.snapshot(sitegen.collect(s)))
+    assert ("英文标题", "", "Alpha") in d.added_entries[0].fields and "英文描述" in d.added_entries[0].flagged
+    client.post(f"/entries/{eid}/edit", data={"kind": "project", "title": "甲改", "title_en": ""})
+    assert page()["entries"][0]["title"] == "甲改"
+
+
+def test_icon_and_share_card(client, make_entry):
+    """图标和分享卡片都会生成；卡片同样内容画出来一样；填了发布地址才写 og:image 的完整网址。"""
+    import io
+    from PIL import Image
+    client.post("/site/profile", data={"name": "张小明", "name_en": "Xiaoming Zhang", "status": "open"})
+    empty = build_files()["assets/card.png"]                 # 一条经历都没有也能画
+    for kind, start, end in (("project", "2024-03", "now"), ("award", "", ""), ("award", "2025", "")):
+        eid = make_entry(kind=kind, title="甲", start=start, end=end)
+        client.post(f"/entries/{eid}/visibility", data={"value": VIS_PUBLIC})
+    first, second = build_files(), build_files()
+    card = Image.open(io.BytesIO(first["assets/card.png"]))
+    assert card.size == (1200, 630) and first["assets/card.png"] == second["assets/card.png"] != empty
+    assert Image.open(io.BytesIO(first["assets/icon-180.png"])).size == (180, 180) and b"<svg" in first["assets/favicon.svg"]
+    html = first["index.html"].decode()
+    assert 'href="assets/favicon.svg"' in html and 'property="og:title" content="Xiaoming Zhang"' in html
+    assert "og:image" not in html
+
+    client.post("/site/publish-settings", data={"repo_url": "https://github.com/demo/demo.github.io.git", "branch": "main"})
+    html = build_files()["index.html"].decode()
+    assert 'property="og:image" content="https://demo.github.io/assets/card.png"' in html
+
+
+def test_share_card_chinese_name_without_font(monkeypatch):
+    """没填英文名就画中文名；电脑上没有中文字体时也不出错。"""
+    from app import sharecard
+    data = {"profile": {"nameEn": "张小明", "headlineEn": "后端", "status": ""}, "entries": [], "kinds": [], "year": 2026,
+            "stats": {"years": 0, "skills": 0}}
+    assert sharecard.draw_card(data)
+    monkeypatch.setattr(sharecard, "CN_FONTS", ())
+    assert sharecard.draw_card(data)

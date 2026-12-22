@@ -56,8 +56,19 @@ def add_profile_english(conn: sqlite3.Connection) -> None:
         add_column(conn, "profile", column, "VARCHAR NOT NULL DEFAULT ''")
 
 
+def add_english_fields(conn: sqlite3.Connection) -> None:
+    """经历、技能、简介加选填的英文栏，个人网站给英文读者看（2026-12）。"""
+    columns = {"entry": ("title_en", "org_en", "role_en", "description_en", "highlights_en"),
+               "skill": ("name_en",), "profile": ("bio_en",)}
+    for table, names in columns.items():
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
+            continue
+        for column in names:
+            add_column(conn, table, column, "VARCHAR NOT NULL DEFAULT ''")
+
+
 # 按顺序排列的升级函数，只能往末尾追加
-MIGRATIONS: list[Migration] = [add_entry_featured, add_visibility, add_profile_english]
+MIGRATIONS: list[Migration] = [add_entry_featured, add_visibility, add_profile_english, add_english_fields]
 
 
 def schema_version(conn: sqlite3.Connection) -> int:

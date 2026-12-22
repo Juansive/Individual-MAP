@@ -148,6 +148,8 @@ def test_add_visibility_migration(client):
     from app.db import engine
     engine.dispose()
     conn = sqlite3.connect(config.DB_PATH, isolation_level=None)
+    for column in ("title_en", "org_en", "role_en", "description_en", "highlights_en"):   # 老数据库也没有英文栏
+        conn.execute(f"ALTER TABLE entry DROP COLUMN {column}")
     conn.execute("INSERT INTO entry (kind, title, org, role, level, start, \"end\", description, highlights, featured,"
                  " featured_style, visibility, created_at, updated_at)"
                  " VALUES ('award', '老条目', '', '', '', '', '', '', '', 0, '', '', '2024-01-01', '2024-01-01')")
@@ -160,6 +162,7 @@ def test_add_visibility_migration(client):
     conn = sqlite3.connect(config.DB_PATH)
     assert conn.execute("SELECT visibility FROM entry WHERE title = '老条目'").fetchone() == ("",)
     assert migrations.column_exists(conn, "attachment", "visibility")
+    assert conn.execute("SELECT title_en, highlights_en FROM entry").fetchone() == ("", "")
     conn.close()
 
 

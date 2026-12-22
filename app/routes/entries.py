@@ -43,10 +43,14 @@ def matches(entry: Entry, query: str) -> bool:
     """关键词搜索：空格分隔的每个词都要出现在条目的某个字段里。"""
     haystack = " ".join([
         entry.title, entry.org, entry.role, entry.level, entry.description, entry.highlights,
-        *(s.name for s in entry.skills),
+        *(getattr(entry, field) for field in ENGLISH_FIELDS),
+        *(f"{s.name} {s.name_en}" for s in entry.skills),
         *(a.original_name for a in entry.attachments),
     ]).lower()
     return all(word in haystack for word in query.lower().split())
+
+
+ENGLISH_FIELDS = ("title_en", "org_en", "role_en", "description_en", "highlights_en")
 
 
 def apply_form(entry: Entry, form) -> list[str]:
@@ -61,6 +65,9 @@ def apply_form(entry: Entry, form) -> list[str]:
     entry.end = "now" if form.get("ongoing") or form.get("end") == "now" else read_month(form.get("end", ""), entry.end, problems)
     entry.description = form.get("description", "").strip()
     entry.highlights = form.get("highlights", "").strip()
+    for field in ENGLISH_FIELDS:
+        if field in form:   # 没带英文栏的提交（比如别处的小表单）不清掉已经填好的英文
+            setattr(entry, field, form[field].strip())
     entry.updated_at = datetime.now()
     return problems
 

@@ -8,6 +8,12 @@ const panel = document.getElementById("panel");
 // window.IMAP_VISITOR = { data: 数据地址, embed: 是否嵌在首页里 }。访客模式下没有编辑、公开开关、升级庆祝；
 // 嵌在首页时关掉滚轮缩放，免得往下翻页面时变成缩放星图
 const VISITOR = window.IMAP_VISITOR ?? null;
+// 个人网站给英文读者看：访客模式的界面文字用英文，本地星图还是中文
+const tr = (zh, en) => (VISITOR ? en : zh);
+const some = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;   // 英文单复数：1 file / 2 files
+const LABEL_MAX = tr(14, 28);     // 星星旁边的名字最多几个字，英文字母窄，放宽一倍
+const countEntries = (n) => tr(`${n} 条经历`, some(n, "experience"));
+const countLinked = (n) => tr(`关联 ${n} 个条目`, `linked to ${some(n, "experience")}`);
 
 const state = {
   hoverNode: null,
@@ -172,7 +178,7 @@ function orbMaterial(color) {
 function makeLabel(node) {
   const div = document.createElement("div");
   div.className = `node-label ${node.type}${node.featured ? " featured" : ""}`;
-  div.textContent = node.label.length > 14 ? node.label.slice(0, 13) + "…" : node.label;
+  div.textContent = node.label.length > LABEL_MAX ? node.label.slice(0, LABEL_MAX - 1) + "…" : node.label;
   div.style.setProperty("--c", node.color);
   const label = new CSS2DObject(div);
   label.center.set(0.5, 1);  // 文字底边对准小球顶部
@@ -1086,7 +1092,7 @@ function tooltip(node) {
     return `<div class="tip" style="--c:${node.color}">
       <div class="tip-head"><span class="tip-kind">${esc(node.kindLabel)}</span><span class="tip-period">${esc(node.period)}</span></div>
       <div class="tip-title">${esc(node.label)}</div>
-      ${node.featured ? `<div class="tip-featured">🏅 代表作 · ${esc(node.featuredName)}</div>` : ""}
+      ${node.featured ? `<div class="tip-featured">🏅 ${tr("代表作", "Featured")} · ${esc(node.featuredName)}</div>` : ""}
       ${meta ? `<div class="tip-meta">${esc(meta)}</div>` : ""}
       ${node.skills.length ? `<div class="tip-chips">${node.skills.map((s) => `<span class="tip-chip">${esc(s)}</span>`).join("")}</div>` : ""}
       ${rels.length ? `<div class="tip-rels">${rels.map((r) => `<div><b>${esc(r.label)}</b> ${esc(r.node.label)}</div>`).join("")}</div>` : ""}
@@ -1094,19 +1100,19 @@ function tooltip(node) {
       ${node.highlights.length
         ? `<ul class="tip-hl">${node.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>`
         : node.description ? `<div class="tip-desc">${esc(node.description)}</div>` : ""}
-      <div class="tip-foot">${node.files ? `<span>📎 ${node.files} 个文件</span>` : ""}${node.issues.map((i) => `<span class="tip-issue">${esc(i)}</span>`).join("")}</div>
+      <div class="tip-foot">${node.files ? `<span>📎 ${tr(`${node.files} 个文件`, some(node.files, "file"))}</span>` : ""}${node.issues.map((i) => `<span class="tip-issue">${esc(i)}</span>`).join("")}</div>
     </div>`;
   }
   if (node.type === "me") {
     const skills = graphData.nodes.filter((n) => n.type === "skill").length;
-    return `<div class="tip" style="--c:#fff"><div class="tip-title">我</div>
-      <div class="tip-meta">${node.count} 条经历 · ${skills} 项技能</div></div>`;
+    return `<div class="tip" style="--c:#fff"><div class="tip-title">${tr("我", esc(node.label))}</div>
+      <div class="tip-meta">${countEntries(node.count)} · ${tr(`${skills} 项技能`, some(skills, "skill"))}</div></div>`;
   }
   const entries = node.neighbors.filter((n) => n.type === "entry");
   return `<div class="tip" style="--c:${node.color}">
     <div class="tip-title">${esc(node.label)}</div>
-    <div class="tip-meta">${node.type === "kind" ? `${node.count} 条经历` : `${node.categoryLabel ? `${esc(node.categoryLabel)} · ` : ""}关联 ${node.count} 个条目`}</div>
-    ${node.star ? `<div class="tip-next max">✦ 核心技能</div>` : ""}
+    <div class="tip-meta">${node.type === "kind" ? countEntries(node.count) : `${node.categoryLabel ? `${esc(node.categoryLabel)} · ` : ""}${countLinked(node.count)}`}</div>
+    ${node.star ? `<div class="tip-next max">✦ ${tr("核心技能", "Core skill")}</div>` : ""}
     ${node.type === "kind" ? growthBlock(node) : ""}
     <ul class="tip-list">${entries.slice(0, 5).map((e) => `<li>${esc(e.label)}</li>`).join("")}${entries.length > 5 ? "<li>…</li>" : ""}</ul>
   </div>`;
@@ -1580,7 +1586,7 @@ function clearSelection() {
 
 // labels：每一项前面的小标签（比如“产出”），可省略
 function relatedList(nodes, labels = []) {
-  if (!nodes.length) return "<p>暂无</p>";
+  if (!nodes.length) return `<p>${tr("暂无", "None")}</p>`;
   return `<ul class="related">${nodes.map((n, i) => `
     <li><button type="button" data-id="${esc(n.id)}" style="--c:${n.color}">${labels[i] ? `<em>${esc(labels[i])}</em>` : ""}${esc(n.label)}<small>${esc(n.period ?? "")}</small></button></li>`).join("")}</ul>`;
 }
@@ -1612,7 +1618,7 @@ async function setVisibility(node, value, confirmed = false) {
 }
 
 function openPanel(node) {
-  let html = `<button type="button" class="panel-close" title="关闭">✕</button>`;
+  let html = `<button type="button" class="panel-close" title="${tr("关闭", "Close")}">✕</button>`;
   if (node.type === "entry") {
     const meta = [node.org, node.role, node.level].filter(Boolean).join(" · ");
     const rels = relationsOf(node);
@@ -1621,23 +1627,23 @@ function openPanel(node) {
       <h2>${esc(node.label)}</h2>
       ${meta ? `<p class="tip-meta">${esc(meta)}</p>` : ""}
       ${growthBlock(node)}
-      ${node.description ? `<h3>描述</h3><p>${esc(node.description)}</p>` : ""}
-      ${node.highlights.length ? `<h3>成果要点</h3><ul>${node.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : ""}
-      ${node.skills.length ? `<h3>技能</h3><div class="tip-chips">${node.skills.map((s) => `<span class="tip-chip">${esc(s)}</span>`).join("")}</div>` : ""}
-      ${rels.length ? `<h3>关联经历</h3>${relatedList(rels.map((r) => r.node), rels.map((r) => r.label))}` : ""}
-      <h3>证明文件</h3><p>${node.files ? `${node.files} 个` : "暂无"}</p>
+      ${node.description ? `<h3>${tr("描述", "About")}</h3><p>${esc(node.description)}</p>` : ""}
+      ${node.highlights.length ? `<h3>${tr("成果要点", "Highlights")}</h3><ul>${node.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : ""}
+      ${node.skills.length ? `<h3>${tr("技能", "Skills")}</h3><div class="tip-chips">${node.skills.map((s) => `<span class="tip-chip">${esc(s)}</span>`).join("")}</div>` : ""}
+      ${rels.length ? `<h3>${tr("关联经历", "Related experiences")}</h3>${relatedList(rels.map((r) => r.node), rels.map((r) => r.label))}` : ""}
+      <h3>${tr("证明文件", "Proof")}</h3><p>${node.files ? tr(`${node.files} 个`, some(node.files, "file")) : tr("暂无", "None")}</p>
       ${node.issues.length ? `<h3>待完善</h3><div class="tip-foot">${node.issues.map((i) => `<span class="tip-issue">${esc(i)}</span>`).join("")}</div>` : ""}
       ${VISITOR ? "" : visibilitySwitch(node)}
       ${node.url ? `<div class="panel-actions"><a class="primary" href="${node.url}">打开详情</a><a href="${node.url}/edit">编辑</a></div>` : ""}`;
   } else {
     const entries = node.neighbors.filter((n) => n.type === "entry");
-    const sub = node.type === "me" || node.type === "kind" ? `${node.count} 条经历`
-      : `${node.categoryLabel ? `${node.categoryLabel} · ` : ""}关联 ${node.count} 个条目`;
+    const sub = node.type === "me" || node.type === "kind" ? countEntries(node.count)
+      : `${node.categoryLabel ? `${node.categoryLabel} · ` : ""}${countLinked(node.count)}`;
     html += `<h2>${esc(node.label)}</h2><p class="tip-meta">${sub}</p>`;
     if (node.type === "kind") html += growthBlock(node);
     html += node.type === "me"
-      ? `<h3>经历类型</h3>${relatedList(node.neighbors)}`
-      : `<h3>相关条目</h3>${relatedList(entries)}`;
+      ? `<h3>${tr("经历类型", "Categories")}</h3>${relatedList(node.neighbors)}`
+      : `<h3>${tr("相关条目", "Experiences")}</h3>${relatedList(entries)}`;
     if (node.url) html += `<div class="panel-actions"><a href="${node.url}">在素材库中筛选</a></div>`;
   }
   panel.innerHTML = html;
@@ -3270,7 +3276,8 @@ fetch(VISITOR ? VISITOR.data : "/api/graph").then((r) => {
   // 数据读不出来时说清楚，不要只剩一片星空
   console.error(err);
   const box = document.getElementById("empty");
-  box.innerHTML = '<p class="empty-title">星图没能打开</p><p>数据没有读取成功，刷新页面再试一次。</p>';
+  box.innerHTML = tr('<p class="empty-title">星图没能打开</p><p>数据没有读取成功，刷新页面再试一次。</p>',
+    '<p class="empty-title">The star map could not load</p><p>Please refresh the page and try again.</p>');
   box.hidden = false;
 });
 
@@ -3348,7 +3355,7 @@ function setDrawer(collapsed) {
   state.drawerCollapsed = collapsed;
   leftCol.classList.toggle("collapsed", collapsed);
   grip.setAttribute("aria-expanded", String(!collapsed));
-  grip.title = collapsed ? "展开左栏（可拖动）" : "收起左栏（可拖动）";
+  grip.title = collapsed ? tr("展开左栏（可拖动）", "Show sidebar") : tr("收起左栏（可拖动）", "Hide sidebar");
 }
 
 grip.addEventListener("pointerdown", (e) => {

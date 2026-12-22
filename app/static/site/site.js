@@ -11,7 +11,7 @@ const ENTRIES = D.entries;                       // 已按类型分组、组内�
 const KINDS = Object.fromEntries(D.kinds.map(k => [k.key, k]));
 const presentKinds = D.kinds.map(k => k.key);
 const BUILD_YEAR = D.year;                       // 生成网站的那一年
-// 首屏的大字：英文名（没填就是中文名；都没填就是“个人主页”）
+// 首屏的大字：英文名（没填就是中文名；都没填就是 PORTFOLIO）
 const NAME_EN = (D.profile.nameEn || document.getElementById("name").textContent).trim().toUpperCase();
 
 // ══════════════ 小工具 ══════════════
@@ -24,9 +24,14 @@ const easeInOut = t => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 const easeIn = t => t * t * t;
 // "2024-09" → 2024.67；没填时间的当作今年
 const ymVal = s => { const [y, m] = (s || "").split("-").map(Number); return y ? y + ((m || 1) - 1) / 12 : BUILD_YEAR; };
-const MONO = 'ui-monospace, "Cascadia Mono", Consolas, monospace', CN = '"PingFang SC", "Microsoft YaHei", sans-serif';
+const MONO = 'ui-monospace, "Cascadia Mono", Consolas, monospace', CN = 'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
 const DISPLAY = '"Site Display", "Bahnschrift Condensed", Impact, sans-serif';
-const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;   // 系统开了“减少动画”：没有开场和流星
+// 动画模式：full 完整（慢慢过渡、有流星）/ quick 简洁（翻页很快、没有开场和流星）。
+// 访客点过左上角的 MOTION 就按他选的（记在浏览器里）；没点过时，系统开了“减少动画”的用简洁，其他人用完整
+const MOTION_KEY = "imap.site.motion";
+function savedMotion() { try { return localStorage.getItem(MOTION_KEY); } catch (err) { return null; } }
+let quick = (savedMotion() || (matchMedia("(prefers-reduced-motion: reduce)").matches ? "quick" : "full")) === "quick";
+document.documentElement.classList.toggle("quick", quick);
 const ACCENT = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#f2c35b";
 function rgba(hex, a) {
   const n = parseInt(hex.slice(1), 16);
@@ -39,7 +44,6 @@ if (D.profile.email.length === 2) {
   $$("[data-mail]").forEach(a => { a.href = mail; });
   $$("[data-mail-text]").forEach(a => { a.textContent = D.profile.email.join("@"); });
 }
-if (REDUCED) document.body.classList.add("reduced");
 
 // ══════════════ 画布 ══════════════
 const cv = $("#sky"), ctx = cv.getContext("2d");
@@ -169,7 +173,8 @@ presentKinds.forEach((k, ki) => {
 const view = { s: 1, tx: 0, ty: 0 };
 let rot = 0;               // 整张星图转了多少（转盘：当前分组的扇区总是转到朝右、对着列表）
 let zoomK = 0;             // 分组放大的程度 0~1（用来淡化其他扇区、换年份的位置）
-const FOLLOW = REDUCED ? .35 : .08;   // 镜头每 1/60 秒跟上多少；减少动画时很快就位，不慢慢转
+const CAM_FOLLOW = () => (quick ? .35 : .2);    // 镜头每 1/60 秒跟上多少（位置本身由滚动决定，这里只是磨掉抖动）
+const GLOW_FOLLOW = () => (quick ? .35 : .06);  // 扇区亮起、熄灭的快慢
 const wrapA = d => ((d + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
 const kindGlow = Object.fromEntries(presentKinds.map(k => [k, 0]));
 let activeKind = null, hoverId = null, selId = null, selRel = [], selT = 0;
@@ -179,30 +184,49 @@ function starPos(e) {
   return { x: F.cx + lx * view.s + view.tx, y: F.cy + ly * view.s + view.ty };
 }
 
-// 镜头该在哪：翻到某一组 → 星图像表盘一样转动，把那一类的扇区转到朝右并放大铺满左边；其他时候看全景
-function viewTarget() {
-  if (!activeKind || pTarget < .9) return { s: 1, tx: 0, ty: 0, rot: 0 };
-  const mid = A0 + SPAN * (presentKinds.indexOf(activeKind) + .5);
+// 某个板块的镜头：经历分组 → 星图像表盘一样转动，把那一类的扇区转到朝右并放大铺满左边；其他板块看全景
+const WIDE = { s: 1, tx: 0, ty: 0, rot: 0, zoom: 0 };
+function kindView(kind) {
+  const mid = A0 + SPAN * (presentKinds.indexOf(kind) + .5);
   const area = F.mobile ? { w: W, y0: H * .02, y1: H * .43 } : { w: F.clipX, y0: 0, y1: H };
   const ah = area.y1 - area.y0;
   // 按扇区（朝右时）的外接框算放大倍数，让它刚好铺满左边
   const h = Math.min(SPAN / 2, Math.PI * .45), ci = RIN * Math.cos(h);
   const s = Math.min(area.w * .86 / (F.R * (1.08 - ci)), ah * .8 / (2 * F.R * 1.08 * Math.sin(h)), 3.2);
   const w = F.R * s * (1.08 - ci);
-  return { s, tx: (area.w - w) / 2 - F.R * s * ci - F.cx, ty: (area.y0 + area.y1) / 2 - F.cy, rot: -mid };
+  return { s, tx: (area.w - w) / 2 - F.R * s * ci - F.cx, ty: (area.y0 + area.y1) / 2 - F.cy, rot: -mid, zoom: 1 };
+}
+// 镜头该在哪：由滚动位置决定。快到下一个板块的最后一屏里，从这一板块的镜头慢慢转到下一个的，
+// 所以星图和翻页同时起步、同时停下；手机上手指拖着页面时，星图也跟着手指转
+function viewTarget() {
+  const stops = mainStops();
+  let i = 0;
+  while (i < stops.length - 1 && stops[i + 1].y <= scrollY) i++;
+  const viewOf = j => {
+    while (j > 0 && !stops[j].kind && stops[j].name !== "ATLAS") j--;     // 关于我、技能、结尾：保持最后一组的镜头，跟着星图一起淡出
+    return stops[j].kind ? kindView(stops[j].kind) : WIDE;
+  };
+  const from = viewOf(i), next = stops[i + 1];
+  if (!next) return from;
+  const to = viewOf(i + 1), span = Math.max(1, Math.min(H, next.y - stops[i].y));
+  const k = clamp((scrollY - (next.y - span)) / span);
+  const out = {};
+  for (const key of ["s", "tx", "ty", "zoom"]) out[key] = lerp(from[key], to[key], k);
+  out.rot = from.rot + wrapA(to.rot - from.rot) * k;                       // 走最短的方向转
+  return out;
 }
 let lastFrame = 0;
 function moveCamera(now) {
   // 按经过的时间算，不按帧数算：高刷新率的屏幕和慢一点的电脑上，转动快慢一样
   const n = clamp((now - lastFrame) / 16.7, 0, 12), T = viewTarget();
-  const follow = 1 - Math.pow(1 - FOLLOW, n), warm = 1 - Math.pow(1 - .16, n);
+  const follow = 1 - Math.pow(1 - CAM_FOLLOW(), n), glow = 1 - Math.pow(1 - GLOW_FOLLOW(), n), warm = 1 - Math.pow(1 - .16, n);
   lastFrame = now;
   for (const k of ["s", "tx", "ty"]) view[k] = lerp(view[k], T[k], follow);
-  rot += wrapA(T.rot - rot) * follow;                     // 走最短的方向转
-  zoomK = lerp(zoomK, activeKind && pTarget >= .9 ? 1 : 0, follow);
-  for (const k of presentKinds) kindGlow[k] = lerp(kindGlow[k], k === activeKind ? 1 : 0, follow);
+  rot += wrapA(T.rot - rot) * follow;
+  zoomK = lerp(zoomK, T.zoom, follow);
+  for (const k of presentKinds) kindGlow[k] = lerp(kindGlow[k], k === activeKind ? 1 : 0, glow);
   for (const e of ENTRIES) e.hot = lerp(e.hot, e.id === hoverId || e.id === selId ? 1 : 0, warm);
-  selT = REDUCED ? 1 : Math.min(1, selT + .035 * n);
+  selT = quick ? 1 : Math.min(1, selT + .035 * n);
 }
 
 // ── 在名字的字形上取点，生成星点 ──
@@ -363,16 +387,16 @@ function drawChart(ringP, starsA, A, now) {
       ctx.strokeStyle = rgba(ACCENT, .8 * a); ctx.lineWidth = 1; circle(P.x, P.y, r + 5); ctx.stroke();
       ctx.fillStyle = rgba(ACCENT, a);
       for (let i = 0; i < 3; i++) {
-        const t = (REDUCED ? 0 : now / 2400) + i * 2.094;
+        const t = (quick ? 0 : now / 2400) + i * 2.094;
         circle(P.x + Math.cos(t) * (r + 5), P.y + Math.sin(t) * (r + 5), 1.4); ctx.fill();
       }
     }
-    if (!REDUCED && pingStart) {   // 星图出现时，每颗星依次泛起一圈波纹，不用文字也看得出“可以点”
+    if (!quick && pingStart) {   // 星图出现时，每颗星依次泛起一圈波纹，不用文字也看得出“可以点”
       const w = (now - pingStart - Math.min((e.id - 1) * 90, 2000)) / 1100;
       if (w > 0 && w < 1) { ctx.strokeStyle = rgba(col, (1 - w) * .9 * a); ctx.lineWidth = 1.2; circle(P.x, P.y, r + 3 + w * 26); ctx.stroke(); }
     }
     if (e.id === selId) {   // 选中：一圈慢慢扩散的波纹
-      const w = REDUCED ? .3 : (now / 1600) % 1;
+      const w = quick ? .3 : (now / 1600) % 1;
       ctx.strokeStyle = rgba(ACCENT, (1 - w) * .7 * a); ctx.lineWidth = 1; circle(P.x, P.y, r + 6 + w * 22); ctx.stroke();
     }
     // 放大到这一组时，星旁边标上编号，和右边列表对得上（和别的编号挤在一起就不写，悬停还是看得到）
@@ -530,7 +554,7 @@ const cue = $(".bc");
 function drawFx(now, t, fadeHero) {
   fx.clearRect(0, 0, W, H);
   if (loop) return drawLoop(now);
-  if (REDUCED) return;
+  if (quick) return;
   const B = nameCenter();
   // 1. 开场：从右上方斜着划进来，撞在名字中间
   if (t >= 0 && t < INTRO.meteor + 600) {
@@ -578,7 +602,7 @@ const againBtn = $("#again"), veil = $("#veil");
 const LOOP_MS = 1700;
 let charge = 0, lastCharge = 0, holding = 0;
 function addCharge(v) {
-  if (REDUCED) return launch();                                  // 减少动画：没有流星可以蓄力，直接回去
+  if (quick) return launch();                                  // 简洁模式：没有流星可以蓄力，直接回去
   charge = Math.min(1, charge + v); lastCharge = performance.now();
 }
 againBtn.addEventListener("pointerdown", e => { if (e.button) return; holding = performance.now(); againBtn.setPointerCapture(e.pointerId); });
@@ -597,7 +621,7 @@ function launch() {
   if (loop) return;
   charge = 0; holding = 0;
   select(null); anim = null;
-  if (REDUCED) { animateTo(0, 350); return; }
+  if (quick) { animateTo(0); return; }
   const A = againAnchor();
   loop = { t0: performance.now(), trail: [], jumped: false, sx: A.x, sy: A.y - 40 };
 }
@@ -667,7 +691,7 @@ function mainStops() {
   const max = document.documentElement.scrollHeight - innerHeight;
   const marks = [{ y: 0, name: "HOME" }];
   if (ENTRIES.length) marks.push({ y: docTop($("#intro")) - mobileGap(), name: "ATLAS" });
-  groups.forEach(g => marks.push({ y: docTop(g) - mobileGap(), name: KINDS[g.dataset.kind].en }));
+  groups.forEach(g => marks.push({ y: docTop(g) - mobileGap(), name: KINDS[g.dataset.kind].en, kind: g.dataset.kind }));
   $$("[data-stop]").forEach(el => marks.push({ y: docTop(el), name: el.dataset.stop }));   // 关于我、技能
   marks.push({ y: docTop(outro), name: "CONTACT" });
   marks.forEach(m => { m.y = Math.round(clamp(m.y, 0, max)); });
@@ -687,43 +711,63 @@ function allStops() {
 }
 
 let anim = null, cooldown = false, arrivedAt = 0;
-// y 可以是数字，也可以是函数（目标位置会变时用，比如上面一行正在收起）
-function animateTo(y, dur, tries = 0) {
+// 翻一页要多久（毫秒）。完整模式故意慢：普通一屏约 2 秒，首屏和星图之间 3.5 秒，看得清星点和星图的变化。
+// 只剩一小段路时（比如手机上已经拖过去一截）相应缩短
+const TURN_MS = 2000, HERO_MS = 3500, QUICK_MS = 350;
+function turnMs(from, to) {
+  const dist = Math.abs(to - from), heroLen = hero.offsetHeight;
+  if (Math.min(from, to) < heroLen - innerHeight) return Math.max(900, HERO_MS * Math.sqrt(clamp(dist / heroLen)));
+  return clamp(TURN_MS * Math.sqrt(dist / innerHeight), 900, 2800);
+}
+// 滚到 y：慢起慢停。y 可以是数字，也可以是函数（目标位置会变时用，比如上面一行正在收起）
+// turn = 这是在翻页（途中再滑一下可以加速，往回滑可以折返）；v = 起步时已有的速度（像素 / 毫秒），接着手指的劲儿走
+function animateTo(y, { dur, turn = false, v = 0 } = {}, tries = 0) {
   const target = typeof y === "function" ? y : () => y;
   const from = scrollY, dist = target() - from;
-  if (Math.abs(dist) < 2) return;
-  if (dur == null) dur = clamp(520 + Math.abs(dist) / innerHeight * 260, 700, 1300);
-  if (REDUCED) dur = Math.min(dur, 350);                // 减少动画：不瞬移（会迷失位置），只是快一点
-  const me = {}, t0 = performance.now();
+  if (Math.abs(dist) < 2) { anim = null; return; }
+  if (dur == null) dur = turnMs(from, target());
+  if (quick) dur = Math.min(dur, QUICK_MS);             // 简洁模式：不瞬移（会迷失位置），只是快一点
+  const m = clamp(v * dur / dist, -1, 3);
+  const me = { turn, dir: Math.sign(dist), rate: 1, fast: false, v: 0, t0: performance.now() };
+  let k = 0, last = me.t0;
   anim = me;
   (function step(now) {
     if (anim !== me) return;                             // 被新的动画接替了
-    const k = clamp((now - t0) / dur);
-    scrollTo(0, from + (target() - from) * easeInOut(k));
+    const dt = Math.max(0, now - last), before = scrollY;
+    last = now;
+    if (me.fast) me.rate = lerp(me.rate, 3.5, 1 - Math.pow(.88, dt / 16.7));      // 加速也是渐渐加上去
+    k = clamp(k + dt * me.rate / dur);
+    scrollTo(0, from + (target() - from) * ((k * k * k - 2 * k * k + k) * m + k * k * (3 - 2 * k)));
+    if (dt) me.v = (scrollY - before) / dt;
     if (k < 1) return requestAnimationFrame(step);
     // 结束时目标还在变（比如上面那行还没收完），再补一小段
-    if (Math.abs(target() - scrollY) > 2 && tries < 3) { anim = null; return animateTo(y, 300, tries + 1); }
+    if (Math.abs(target() - scrollY) > 2 && tries < 3) { anim = null; return animateTo(y, { dur: 300 }, tries + 1); }
     anim = null; cooldown = true; arrivedAt = performance.now();
-  })(t0);
+  })(me.t0);
 }
-// 往下 / 往上走一站；首屏和星图之间的转场慢一点（2 秒），让它完整播完
-function go(dir) {
-  const cur = scrollY, list = allStops();
+// 往下 / 往上走一站。cur = 从哪里算起（手机上拖着走时，从手指按下的地方算）
+function go(dir, { cur = scrollY, v = 0 } = {}) {
+  const list = allStops();
   const target = dir > 0 ? list.find(s => s.y > cur + 4) : [...list].reverse().find(s => s.y < cur - 4);
   if (!target) return;
-  const crossHero = (cur < 4 && dir > 0) || target.y === 0;
   // 离开展开的经历所在的分组时，自动收起它。收起会让下面的内容往上挪，所以目标位置按板块名实时去找
   const sel = ENTRIES.find(e => e.id === selId);
   if (sel && KINDS[sel.kind].en !== target.name) {
     const isMain = mainStops().some(s => s.name === target.name && Math.abs(s.y - target.y) < 2);
     select(null);
-    if (isMain) return animateTo(() => mainStops().find(s => s.name === target.name).y, crossHero ? 2000 : undefined);
+    if (isMain) return animateTo(() => mainStops().find(s => s.name === target.name).y, { turn: true, v });
   }
-  animateTo(target.y, crossHero ? 2000 : undefined);
+  animateTo(target.y, { turn: true, v });
+}
+// 翻页途中又滑了一下：同方向就加速走完，反方向就折回去（只有完整模式才需要，简洁模式本来就快）
+function nudge(dir) {
+  if (quick || !anim || !anim.turn || performance.now() - anim.t0 < 300) return;
+  if (dir === anim.dir) anim.fast = true;
+  else go(dir, { v: anim.v });
 }
 function jumpTo(name) {
   const s = mainStops().find(x => x.name === name);
-  if (s) animateTo(s.y, (scrollY < 4 || s.y === 0) ? 2000 : undefined);
+  if (s) animateTo(s.y, { turn: true });
 }
 const atEnd = () => scrollY >= document.documentElement.scrollHeight - innerHeight - 4;
 
@@ -736,10 +780,10 @@ addEventListener("wheel", e => {
   skipIntro();
   const now = performance.now(), gap = now - lastWheel;
   lastWheel = now;
-  if (anim) return;
+  if (Math.abs(e.deltaY) < 3) return;
+  if (anim) { if (gap > 180) nudge(Math.sign(e.deltaY)); return; }   // 停顿过再滑才算新的一下，惯性不算
   if (cooldown && gap < 180) return;
   cooldown = false;
-  if (Math.abs(e.deltaY) < 3) return;
   if (e.deltaY > 0 && atEnd()) {                           // 到底了还往下滑：给“回到起点”的流星蓄力（鼠标滚轮大约三格）
     if (now - arrivedAt > 500) addCharge(Math.min(Math.abs(e.deltaY), 120) / 300);
     return;
@@ -761,35 +805,65 @@ addEventListener("keydown", e => {
   if (dir) {
     if (e.key === " " && e.target.closest("button, a")) return;   // 空格按在按钮上是“点击”
     e.preventDefault();
-    if (anim) return;
+    if (anim) { if (!e.repeat) nudge(dir); return; }
     if (dir > 0 && atEnd()) addCharge(.5);                       // 到底了再按两下 ↓ 就回到起点
     else go(dir);
-  } else if (e.key === "Home") { e.preventDefault(); animateTo(0, 2000); }
-  else if (e.key === "End") { e.preventDefault(); animateTo(document.documentElement.scrollHeight - innerHeight); }
+  } else if (e.key === "Home") { e.preventDefault(); animateTo(0, { turn: true }); }
+  else if (e.key === "End") { e.preventDefault(); animateTo(document.documentElement.scrollHeight - innerHeight, { turn: true }); }
 });
 
-// 手机：上下划一下走一站（两根手指是在缩放，不拦）
-let touchY = null;
+// 手机：上下划一下走一站（两根手指是在缩放，不拦）。
+// 完整模式下页面先跟着手指走，带一点阻力，越拉越沉；松手时够远（或甩得够快）就滑到下一站，不够就弹回来
+let touchY = null, drag = null;      // drag = { from: 按下时的滚动位置, y, t, v: 手指最近的速度 }
+const SWIPE = 40;                    // 划多远算翻页
+function dragOffset(dy) {
+  const soft = innerHeight * .5, nearHero = drag.from < 4 && dy > 0;                  // 首屏那一段路长，跟得紧一点，名字才散得开
+  return Math.sign(dy) * soft * (1 - Math.exp(-Math.abs(dy) * (nearHero ? 1.2 : .6) / soft));
+}
+function dropDrag() {                // 没翻过去：弹回原位
+  if (drag) animateTo(drag.from, { dur: 600 });
+  drag = null; touchY = null;
+}
 addEventListener("touchstart", e => {
-  touchY = e.touches.length === 1 ? e.touches[0].clientY : null;
+  if (e.touches.length > 1) { dropDrag(); return; }
+  touchY = e.touches[0].clientY;
   skipIntro();
 }, { passive: true });
 addEventListener("touchmove", e => {
-  if (e.touches.length > 1) { touchY = null; return; }
-  if (touchY !== null && !lb.classList.contains("show")) e.preventDefault();
-  if (touchY !== null && !loop && !REDUCED && atEnd()) {               // 到底了继续往上拉：拉得越长蓄得越满
-    const pull = (touchY - e.touches[0].clientY) / (innerHeight * .28);
-    if (pull > 0) { charge = Math.max(charge, pull); lastCharge = performance.now(); }
+  if (e.touches.length > 1) { dropDrag(); return; }
+  if (touchY === null || lb.classList.contains("show")) return;
+  e.preventDefault();
+  const y = e.touches[0].clientY, dy = touchY - y, now = performance.now();
+  if (loop || quick) return;
+  if (atEnd() && !drag && dy > 0) {                                      // 到底了继续往上拉：拉得越长蓄得越满
+    charge = Math.max(charge, dy / (innerHeight * .28)); lastCharge = now;
+    return;
   }
+  if (!drag && !anim && Math.abs(dy) > 6) drag = { from: scrollY, y, t: now, v: 0 };   // 动了几个像素才算拖，免得点一下也晃
+  if (!drag) return;
+  if (now > drag.t) drag.v = lerp(drag.v, (drag.y - y) / (now - drag.t), .5);
+  drag.y = y; drag.t = now;
+  scrollTo(0, drag.from + dragOffset(dy));
 }, { passive: false });
 addEventListener("touchend", e => {
   if (touchY === null) return;
-  const dy = touchY - e.changedTouches[0].clientY;
+  const dy = touchY - e.changedTouches[0].clientY, d = drag, dir = Math.sign(dy);
+  if (loop || lb.classList.contains("show")) { drag = null; touchY = null; return; }
+  if (d) {
+    const v = performance.now() - d.t < 80 ? d.v : 0;                     // 停住再松手，不算甩
+    const far = Math.abs(dy) > innerHeight * .12, flick = Math.abs(dy) > SWIPE && v * dir > .3;
+    if ((!far && !flick) || v * dir < -.3) return dropDrag();             // 拉得不够，或者松手前又往回带
+    drag = null; touchY = null;
+    go(dir, { cur: d.from, v: v * .6 });
+    return;
+  }
   touchY = null;
-  if (Math.abs(dy) <= 40 || anim || loop) return;
-  if (dy > 0 && atEnd()) { if (REDUCED) launch(); return; }
-  go(Math.sign(dy));
+  if (Math.abs(dy) <= SWIPE) return;
+  if (anim) return nudge(dir);
+  if (dy > 0 && atEnd()) { if (quick) launch(); return; }
+  go(dir);
 });
+addEventListener("touchcancel", dropDrag);
 
 // 右侧刻度和开篇页的类型目录
 const stepsEl = $("#steps");
@@ -851,7 +925,7 @@ function select(id, far = false) {
   const row = $(`#exp-${e.no}`);
   row.classList.add("open"); $(".row-head", row).setAttribute("aria-expanded", "true");
   setHash(`#exp-${e.no}`);   // 网址带上这一条，方便单独分享
-  animateTo(() => revealY(row, far), far ? 1100 : 800);
+  animateTo(() => revealY(row, far), { dur: far ? 1100 : 800 });
 }
 // 展开一行后滚到哪：能不动就不动；放不下时只滚到刚好放下，而且尽量让这一组的大标题留在屏幕上。
 // 从别处跳过来（far = true）时，这一行可能在屏幕外，就以“标题在顶上”为起点
@@ -907,7 +981,7 @@ $$(".fig:not(.doc) a").forEach(a => a.addEventListener("click", ev => {
   ev.preventDefault(); ev.stopPropagation();
   const img = $("img", a);
   lbFrom = a;
-  $("img", lb).src = img.src; $(".cap", lb).textContent = img.dataset.cap + "　　ESC / 点击关闭";
+  $("img", lb).src = img.src; $(".cap", lb).textContent = img.dataset.cap + "　　ESC / CLICK TO CLOSE";
   lb.classList.add("show");
   lb.focus({ preventScroll: true });
 }));
@@ -917,6 +991,23 @@ function closeLightbox() {
   lbFrom = null;
 }
 lb.addEventListener("click", closeLightbox);
+
+// ══════════════ 动画模式开关（左上角 MOTION: FULL / QUICK） ══════════════
+const motionBtn = $("#motion");
+function showMotion() {
+  document.documentElement.classList.toggle("quick", quick);
+  $("b", motionBtn).textContent = quick ? "QUICK" : "FULL";
+  $("span", againBtn).textContent = quick ? "BACK TO START" : "HOLD TO RETURN";   // 完整模式：长按、上拉给流星蓄力
+}
+motionBtn.addEventListener("click", () => {
+  quick = !quick;
+  try { localStorage.setItem(MOTION_KEY, quick ? "quick" : "full"); } catch (err) { /* 浏览器不让存：只在这一页有效 */ }
+  charge = 0; holding = 0;
+  showMotion();
+  if (quick) skipIntro();
+  else if (scrollY < 4) { fastIntro = false; introStart = performance.now(); }    // 在首屏切到完整：重播一遍开场，马上看得到区别
+});
+showMotion();
 
 // ══════════════ 启动 ══════════════
 // 大标题字号按栏宽收一收：COMPETITIONS 这种长词在窄一点的屏幕上会顶出去
@@ -938,7 +1029,7 @@ function start() {
   resize();
   onScroll();
   introStart = performance.now();
-  if (introSeen() || REDUCED) skipIntro();
+  if (introSeen() || quick) skipIntro();
   // 从 3D 星图点“返回主页”回来（#atlas）：回到星图开篇，不用从首屏重新翻
   if (location.hash === "#atlas" && ENTRIES.length) {
     skipIntro(); setHash("");

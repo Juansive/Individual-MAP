@@ -17,6 +17,7 @@ def merge_into(source: Skill, target: Skill, session: Session) -> int:
             entry.skills.append(target)
             moved += 1
         entry.skills.remove(source)
+    target.name_en = target.name_en or source.name_en   # 英文名别跟着丢了
     session.delete(source)
     return moved
 
@@ -31,7 +32,7 @@ def skills_page(request: Request, session: Session = Depends(get_session)):
 
 @router.post("/skills/{skill_id}/update")
 async def update_skill(request: Request, skill_id: int, session: Session = Depends(get_session)):
-    """改名、改类别。改成一个已存在的名字时，直接合并过去。"""
+    """改名、改类别、填英文名。改成一个已存在的名字时，直接合并过去。"""
     form = await request.form()
     skill = get_or_404(session, Skill, skill_id)
     name = form.get("name", "").strip()
@@ -40,6 +41,7 @@ async def update_skill(request: Request, skill_id: int, session: Session = Depen
         return redirect("/skills", "技能名不能为空")
     if category not in SKILL_CATEGORIES:
         category = ""
+    skill.name_en = form.get("name_en", skill.name_en).strip()
 
     same = session.exec(select(Skill).where(func.lower(Skill.name) == name.lower(), Skill.id != skill_id)).first()
     if same:

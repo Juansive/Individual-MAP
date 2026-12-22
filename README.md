@@ -282,6 +282,8 @@ app/
   levels.py        成长等级与进化路线（星图用）
   visibility.py    公开 / 私密的规则（私密的东西改动要确认）
   sitegen.py       生成个人网站：只挑公开的内容，星图数据去掉私人信息
+  english.py       个人网站用的中英对照，有英文用英文，没有就用中文
+  sharecard.py     画网站的分享卡片和图标
   publish.py       发布：和上次发布比较出清单，git 提交并推送
   web.py           模板与路由共用的工具（跳转提示、上传保存、静态文件版本号）
   routes/          entries 条目 / links 关联 / files 文件 / inbox 待归类 / private 私密 / skills 技能 / graph 星图 / site 个人主页和发布 / export 导出备份

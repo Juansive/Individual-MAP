@@ -68,6 +68,7 @@
         <span class="field-hint">公开后可能收到垃圾邮件，不想公开就留空</span></label>
       <label>链接<textarea name="links" rows="3" placeholder="一行一个：名称 | 网址&#10;GitHub | https://github.com/你的用户名&#10;博客 | https://...">{{ profile.links }}</textarea>
         <span class="field-hint">手机号、微信这类私人信息不建议放</span></label>
+      <label class="wide">英文简介<textarea name="bio_en" rows="4" placeholder="选填，网站优先显示英文简介；第一句会用大字单独显示">{{ profile.bio_en }}</textarea></label>
       <p class="field-group wide">网站首屏（英文）<span class="field-hint">打开网站先看到的就是这几行；不填的不显示</span></p>
       <label>英文名<input name="name_en" value="{{ profile.name_en }}" placeholder="比如：Xiaoming Zhang" maxlength="40">
         <span class="field-hint">首屏的大字，最后一个词当作姓（描边显示）；不填就用中文名</span></label>

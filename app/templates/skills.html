@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head">
   <h1>技能</h1>
-  <p class="muted">技能是把不同经历连起来的“突触”。在这里统一名字、设置类别（星图里会按类别着色），把重复的技能合并成一个。</p>
+  <p class="muted">技能是把不同经历连起来的“突触”。在这里统一名字、设置类别（星图里会按类别着色），把重复的技能合并成一个。英文名用在个人网站上，不填就显示原名。</p>
 </div>
 
 {% if not skills %}
@@ -19,6 +19,7 @@
             <form method="post" action="/skills/{{ s.id }}/update" class="skill-row-form">
               <span class="cat-dot" style="--c: {{ categories.get(s.category, categories['']).color }}"></span>
               <input name="name" value="{{ s.name }}" required aria-label="技能名">
+              <input name="name_en" value="{{ s.name_en }}" aria-label="英文名" placeholder="英文名（选填）" title="个人网站上显示英文名；本来就是英文的不用填">
               <select name="category" aria-label="类别">
                 {% for key, cat in categories.items() %}<option value="{{ key }}" {{ 'selected' if key == s.category }}>{{ cat.label }}</option>{% endfor %}
               </select>

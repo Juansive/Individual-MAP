@@ -116,7 +116,10 @@ def test_summary_counts_and_featured_warning(client, make_entry):
     with Session(engine) as s:
         summary = summarize(Profile(name="A"), list(s.exec(select(Entry)).all()))
     assert (summary["entries"], summary["files"], summary["featured"]) == (1, 1, 1)
-    assert summary["warnings"] == []
+    assert len(summary["warnings"]) == 1 and "没有英文标题" in summary["warnings"][0]
+    client.post(f"/entries/{star}/edit", data={"kind": "award", "title": "国奖", "title_en": "National Award"})
+    with Session(engine) as s:
+        assert summarize(Profile(name="A"), list(s.exec(select(Entry)).all()))["warnings"] == []
 
     # 筛选
     page = client.get("/site?show=default").text

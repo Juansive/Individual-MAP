@@ -13,7 +13,7 @@ from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from app import publish, sitegen, visibility
+from app import english, publish, sitegen, visibility
 from app.config import PROFILE_DIR, SITE_DIR
 from app.db import get_session
 from app.models import ENTRY_KINDS, PROFILE_STATUSES, VIS_PRIVATE, VIS_PUBLIC, Entry, Profile, kind_of
@@ -49,6 +49,12 @@ def summarize(profile: Profile, entries: list[Entry]) -> dict:
     hidden_featured = [e.title for e in entries if e.featured and e.visibility != VIS_PUBLIC]
     if hidden_featured:
         warnings.append(f"代表作「{'」「'.join(hidden_featured)}」还没公开，网站的代表作板块不会显示")
+    # 网站给英文读者看：提醒哪些还会显示中文
+    no_english = sum(1 for e in public if english.has_chinese(english.pick(e, "title")))
+    if no_english:
+        warnings.append(f"{no_english} 条公开经历还没有英文标题，网站上先显示中文（编辑经历时可以填“英文版”）")
+    if english.has_chinese(english.pick(profile, "bio")):
+        warnings.append("还没填英文简介，网站上先显示中文简介")
     return {
         "entries": len(public),
         "files": sum(public_files(e) for e in public),
@@ -87,7 +93,7 @@ def site_page(request: Request, show: str = "all", session: Session = Depends(ge
 async def save_profile(request: Request, session: Session = Depends(get_session)):
     form = await request.form()
     profile = get_profile(session)
-    for field in ("name", "headline", "bio", "email", "links", "name_en", "headline_en", "status_text"):
+    for field in ("name", "headline", "bio", "bio_en", "email", "links", "name_en", "headline_en", "status_text"):
         setattr(profile, field, str(form.get(field, "")).strip())
     status = str(form.get("status", ""))
     profile.status = status if status in PROFILE_STATUSES else ""

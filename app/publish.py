@@ -25,12 +25,14 @@ from sqlmodel import Session
 from app import clean, sitegen
 from app.config import PROFILE_DIR, SITE_DIR
 from app.models import (FEATURED_STYLES, Entry, PublishState, default_featured_style, kind_of,
-                        sensitive_word)
+                        sensitive_word, split_lines)
 
-PROFILE_FIELDS = {"name": "姓名", "headline": "一句话介绍", "bio": "简介", "email": "邮箱", "links": "链接", "avatar": "头像",
+PROFILE_FIELDS = {"name": "姓名", "headline": "一句话介绍", "bio": "简介", "bio_en": "英文简介", "email": "邮箱", "links": "链接", "avatar": "头像",
                   "name_en": "英文名", "headline_en": "英文副标题", "status": "状态", "status_text": "英文状态句"}
 ENTRY_FIELDS = {"title": "标题", "kind": "类型", "org": "机构", "role": "角色", "level": "级别", "time": "时间",
-                "description": "描述", "highlights": "成果要点", "skills": "技能", "featured": "代表作", "links": "关联"}
+                "description": "描述", "highlights": "成果要点", "skills": "技能", "featured": "代表作", "links": "关联",
+                "title_en": "英文标题", "org_en": "英文机构", "role_en": "英文角色", "description_en": "英文描述",
+                "highlights_en": "英文成果要点"}
 _NUMBERS = {"疑似手机号": re.compile(r"(?<!\d)1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)"),
             "疑似身份证号": re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")}
 _publishing = threading.Lock()  # 同一时间只能有一次发布
@@ -100,9 +102,11 @@ def _entry_text(e: Entry, links: list[str]) -> dict[str, str]:
         "title": e.title, "kind": kind_of(e.kind).label, "org": e.org, "role": e.role, "level": e.level,
         "time": f"{e.start} ~ {end}" if end else e.start,
         "description": e.description, "highlights": "\n".join(e.highlight_lines()),
-        "skills": "、".join(sorted(s.name for s in e.skills)),
+        "skills": "、".join(sorted(f"{s.name}（{s.name_en}）" if s.name_en else s.name for s in e.skills)),
         "featured": FEATURED_STYLES[e.featured_style or default_featured_style(e.kind)].name if e.featured else "",
         "links": "、".join(sorted(links)),
+        "title_en": e.title_en, "org_en": e.org_en, "role_en": e.role_en, "description_en": e.description_en,
+        "highlights_en": "\n".join(split_lines(e.highlights_en)),
     }
 
 

@@ -40,6 +40,20 @@
     </div>
   {% endif %}
 
+  {# 英文版：个人网站给英文读者看。填过的默认展开 #}
+  <details class="english-fields" {{ 'open' if entry.title_en or entry.org_en or entry.role_en or entry.description_en or entry.highlights_en }}>
+    <summary>英文版 <span class="hint">选填，个人网站优先显示英文；没填的那几项显示中文</span></summary>
+    <div class="grid">
+      <label class="span-all">英文标题 <input name="title_en" value="{{ entry.title_en }}" placeholder="例如：Data Analyst Intern, XX Inc."></label>
+      <label class="span-2">英文机构 <input name="org_en" value="{{ entry.org_en }}" placeholder="同一机构填一次就行，其他经历会自动用上"></label>
+      <label>英文角色 / 名次 <input name="role_en" value="{{ entry.role_en }}" placeholder="例如：Team Lead、First Prize"></label>
+    </div>
+    <label>英文描述 <textarea name="description_en" rows="4">{{ entry.description_en }}</textarea></label>
+    <label>英文成果要点 <span class="hint">一行一条</span>
+      <textarea name="highlights_en" rows="4" placeholder="Raised model accuracy from 82% to 91%">{{ entry.highlights_en }}</textarea></label>
+    <p class="hint">级别会自动翻译（国家级 → National）；技能的英文名在「技能」页填。</p>
+  </details>
+
   <label class="dropzone">
     <input type="file" name="files" multiple>
     <span class="dz-text">添加证明文件：拖到这里或点击选择</span>

@@ -313,6 +313,12 @@ a.chip:hover { border-color: var(--accent); text-decoration: none; }
 .entry-form > label { margin-bottom: 16px; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 16px; margin-bottom: 16px; align-items: end; }
 .span-2 { grid-column: span 2; }
+.english-fields { margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
+.english-fields summary { cursor: pointer; font-weight: 600; }
+.english-fields[open] summary { margin-bottom: 14px; }
+.english-fields > label { margin-bottom: 14px; }
+.english-fields > p { margin: 0; }
+.span-all { grid-column: 1 / -1; }
 label.check.inline { padding-bottom: 8px; }
 
 /* 导出页 */

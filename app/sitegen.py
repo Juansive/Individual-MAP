@@ -2,7 +2,7 @@
 
 流程：collect() 从数据库挑出能公开的内容 → render() 生成 {相对路径: 文件内容} → write() 写到 data/site/。
 只会用到：个人资料、visibility 为公开的经历、公开经历下公开的证明文件，以及这些经历的技能。
-私密的、不公开的东西一概不碰；证明文件在网站里改名成 files/f<编号>.<扩展名>，显示成“证明 1”“证明 2”，
+私密的、不公开的东西一概不碰；证明文件在网站里改名成 files/f<编号>.<扩展名>，显示成“Proof 1”“Proof 2”，
 不带原文件名和存放路径；图片（包括头像）里的定位、拍摄时间等附带信息会先去掉（app/clean.py）。
 
 星图访客模式：starmap.html（只读星图，首页用 iframe 嵌进去）+ data/graph.json（只含公开经历）。
@@ -22,12 +22,14 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlmodel import Session, select
 
-from app import clean, vault
+from app import clean, sharecard, vault
+from app.english import (ENTRY_LEVEL_EN, FEATURED_EN, KIND_EN, KIND_LEVEL_EN, LEVEL_EN, PATH_EN, RELATION_EN, SKILL_EN,
+                         has_chinese, kind_level_name, kind_title, org_names, pick)
 from app.config import PROFILE_DIR, SITE_DIR, STATIC_DIR, TEMPLATES_DIR
 from app.dates import year_of
 from app.levels import MAX_SATELLITES, entry_growth
-from app.models import (ENTRY_KINDS, FEATURED_STYLES, SKILL_CATEGORIES, VIS_PUBLIC, Entry, EntryLink, KindEvolution,
-                        Profile, default_featured_style, kind_of, skill_category)
+from app.models import (ENTRY_KINDS, RELATIONS, SKILL_CATEGORIES, VIS_PUBLIC, Entry, EntryLink, KindEvolution,
+                        Profile, default_featured_style, kind_of, skill_category, split_lines)
 
 SITE_TEMPLATES = TEMPLATES_DIR / "site"
 SITE_STATIC = STATIC_DIR / "site"
@@ -40,21 +42,14 @@ GRAPH_ASSETS = {
 }
 KEEP = {".git"}  # 重新生成时保留的东西
 SITE_LOCK = threading.RLock()  # 改 data/site/ 里的文件时要拿着它，预览和发布不会互相打断
-SKILL_EN = {"tech": "TECH", "tool": "TOOLS", "language": "LANGUAGES", "soft": "SOFT SKILLS", "": "OTHERS"}
 MAX_RELATED = 6  # 网站星图上，选中一条经历时最多连几条弧线（再多就看不清了）
-# 网站上每种经历类型的英文组名（新设计里组名用超大英文字）
-KIND_EN = {
-    "education": "EDUCATION", "internship": "EXPERIENCE", "project": "PROJECTS", "competition": "COMPETITIONS",
-    "award": "HONORS", "certificate": "CERTIFICATES", "research": "RESEARCH", "campus": "CAMPUS",
-    "volunteer": "VOLUNTEER", "other": "OTHERS",
-}
 
 
 @dataclass
 class SiteFile:
     """网站里的一个证明文件。"""
     path: str        # 网站里的相对路径，比如 files/f12.png
-    name: str        # 网站上显示的名字：证明 1、证明 2……（原文件名里可能有学号、手机号，不公开）
+    name: str        # 网站上显示的名字：Proof 1、Proof 2……（原文件名里可能有学号、手机号，不公开）
     is_image: bool
     source: Path     # 本地真实文件
     original: str    # 原文件名，只在本地的发布清单上用
@@ -80,6 +75,7 @@ class SiteData:
     skills: list[tuple]                      # [(类别, [(技能名, 用到几次)])]
     graph: dict                              # 访客模式星图的数据（已消毒）
     built_at: datetime
+    base_url: str = ""                       # 网站的完整网址（从发布地址推算），分享卡片要用；还没填发布地址时为空
 
 
 def public_entries(session: Session) -> list[Entry]:
@@ -88,6 +84,8 @@ def public_entries(session: Session) -> list[Entry]:
 
 
 def collect(session: Session) -> SiteData:
+    from app import publish  # publish 会导入本模块，放在这里避免循环导入
+
     profile = session.get(Profile, 1) or Profile(id=1)
     items = []
     for e in public_entries(session):
@@ -99,7 +97,7 @@ def collect(session: Session) -> SiteData:
             ext = src.suffix.lower()
             if not re.fullmatch(r"\.[a-z0-9]{1,5}", ext):
                 ext = ""  # 不像扩展名（比如“某某.13800000000”），也不带出去
-            files.append(SiteFile(f"files/f{att.id}{ext}", f"证明 {len(files) + 1}", att.is_image, src,
+            files.append(SiteFile(f"files/f{att.id}{ext}", f"Proof {len(files) + 1}", att.is_image, src,
                                   att.original_name, att.sha256))
         items.append(SiteEntry(e, files))
 
@@ -118,7 +116,8 @@ def collect(session: Session) -> SiteData:
     counts: dict[tuple[str, str], int] = {}
     for it in items:
         for s in it.entry.skills:
-            counts[(s.category, s.name)] = counts.get((s.category, s.name), 0) + 1
+            name = pick(s, "name")
+            counts[(s.category, name)] = counts.get((s.category, name), 0) + 1
     skills = []
     for cat in SKILL_CATEGORIES:
         names = sorted(((n, c) for (k, n), c in counts.items() if k == cat), key=lambda x: (-x[1], x[0]))
@@ -127,7 +126,7 @@ def collect(session: Session) -> SiteData:
 
     return SiteData(profile=profile, entries=items, featured=[it for it in items if it.entry.featured],
                     sections=sections, skills=skills, graph=graph_data(session, profile, items),
-                    built_at=datetime.now())
+                    built_at=datetime.now(), base_url=publish.site_url(publish.get_state(session).repo_url))
 
 
 def page_data(data: SiteData) -> dict:
@@ -138,6 +137,7 @@ def page_data(data: SiteData) -> dict:
     """
     p = data.profile
     kinds, entries = [], []
+    orgs = org_names(it.entry for it in data.entries)
     numbers = {}  # 星图节点 id（entry:数据库id）→ 网站上的编号
     for kind_key, (kind, group) in zip(_section_keys(data), data.sections):
         kinds.append({"key": kind_key, "cn": kind.label, "en": KIND_EN.get(kind_key, "OTHERS"),
@@ -149,12 +149,13 @@ def page_data(data: SiteData) -> dict:
             numbers[f"entry:{e.id}"] = no
             entries.append({
                 "id": no, "no": f"{no:02d}", "kind": kind_key,
-                "title": e.title, "org": e.org, "role": e.role, "level": e.level,
+                "title": pick(e, "title"), "org": orgs.get(e.org, e.org), "role": pick(e, "role"),
+                "level": LEVEL_EN.get(e.level, e.level),
                 "start": e.start, "end": e.end, "date": _date_en(e.start, e.end),
                 "lv": entry_growth(e).level,
-                "fx": style, "fxName": FEATURED_STYLES[style].name if style in FEATURED_STYLES else "",
-                "desc": e.description, "points": e.highlight_lines(),
-                "skills": [s.name for s in e.skills],
+                "fx": style, "fxName": FEATURED_EN.get(style, ""),
+                "desc": pick(e, "description"), "points": split_lines(pick(e, "highlights")),
+                "skills": [pick(s, "name") for s in e.skills],
                 "files": [{"path": f.path, "name": f.name, "image": f.is_image} for f in it.files],
             })
     links = [(numbers[l["source"]], numbers[l["target"]], l["outLabel"], l["inLabel"])
@@ -166,14 +167,14 @@ def page_data(data: SiteData) -> dict:
     local, _, domain = p.email.partition("@")
     return {
         "profile": {
-            "name": p.name, "nameEn": p.name_en or p.name, "headlineEn": p.headline_en,
+            "name": p.name, "nameEn": pick(p, "name"), "headlineEn": p.headline_en,
             "status": p.status_label(), "statusText": p.status_text,
             "email": [local, domain] if domain else [],
             "links": [{"name": n, "url": u} for n, u in p.link_items()],
         },
         "kinds": kinds,
         "entries": entries,
-        "about": _split_bio(p.bio),
+        "about": _split_bio(pick(p, "bio")),
         "skills": [{"cn": cat.label, "en": SKILL_EN[key], "items": [{"name": n, "count": c} for n, c in names]}
                    for key, cat in SKILL_CATEGORIES.items() for c2, names in data.skills if c2 is cat],
         # 开篇页和结尾跑马灯上的数字：有几年的经历、从哪年开始、用到多少技能、几条代表作
@@ -185,12 +186,22 @@ def page_data(data: SiteData) -> dict:
     }
 
 
+def _clip(text: str) -> str:
+    """星图信息卡里的描述：中文 120 字、英文 260 个字符以内，超出的截断（英文不截断在单词中间）。"""
+    limit = 120 if has_chinese(text) else 260
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    return (cut if has_chinese(text) else cut.rsplit(" ", 1)[0]) + "…"
+
+
 def _split_bio(bio: str) -> dict:
     """简介拆成两部分：第一句用大字当引言，其余用正文字号。"""
     bio = bio.strip()
     m = re.match(r"(.+?(?:[。！？!?]+[”’』」]?|\.(?=\s)|(?=\n)|$))", bio)
     lead = m.group(1).strip() if m else ""
-    return {"lead": lead, "rest": bio[m.end():].strip() if m else ""}
+    width = sum(2 if has_chinese(c) else 1 for c in lead)   # 一个汉字约等于两个字母宽
+    return {"lead": lead, "long": width > 96, "rest": bio[m.end():].strip() if m else ""}
 
 
 def _related(entry: dict, entries: list[dict], links: list[tuple]) -> list[dict]:
@@ -242,22 +253,53 @@ def graph_data(session: Session, profile: Profile, items: list[SiteEntry]) -> di
     data = build_graph(entries, links, paths)
 
     by_id = {f"entry:{it.entry.id}": it for it in items}
+    orgs = org_names(entries)
+    skill_names = {s.name: pick(s, "name") for e in entries for s in e.skills}
     for node in data["nodes"]:
         node.pop("url", None)
         node.pop("visibility", None)
         if "nextSteps" in node:
             node["nextSteps"] = []
         if node["type"] == "me":
-            node["label"] = profile.name or "我"
+            node["label"] = pick(profile, "name") or "Me"
+        if node["type"] == "kind":
+            node["label"] = kind_title(node["kind"])
+            node["growthName"] = kind_level_name(node["growth"], node["path"])
+            node["pathName"] = PATH_EN[node["path"]][0] if node["path"] in PATH_EN else ""
+        if node["type"] == "org":
+            node["label"] = orgs.get(node["label"], node["label"])
+        if node["type"] == "skill":
+            node["label"] = skill_names.get(node["label"], node["label"])
+            node["categoryLabel"] = SKILL_EN.get(node["category"], "OTHERS").capitalize()
         it = by_id.get(node["id"])
         if it is not None:
             node["issues"] = []
             node["files"] = len(it.files)
+            e = it.entry
+            points = split_lines(pick(e, "highlights"))
+            node.update({
+                "label": pick(e, "title"), "org": orgs.get(e.org, e.org), "role": pick(e, "role"),
+                "level": LEVEL_EN.get(e.level, e.level), "kindLabel": kind_title(node["kind"]),
+                "period": _date_en(e.start, e.end), "skills": [pick(s, "name") for s in e.skills],
+                "highlights": points[:2], "description": _clip(pick(e, "description")),
+                "growthName": ENTRY_LEVEL_EN[node["growth"]],
+                "featuredName": FEATURED_EN.get(node["featuredStyle"], ""),
+            })
             # 卫星（Lv3 起才有）：换成公开的文件 + 成果要点，不带其他文件的原始文件名
             if node["satellites"]:
                 sats = [{"type": "file", "label": f.name} for f in it.files]
-                sats += [{"type": "highlight", "label": h} for h in it.entry.highlight_lines()]
+                sats += [{"type": "highlight", "label": h} for h in points]
                 node["satellites"] = sats[:MAX_SATELLITES]
+    # 关联的说法、等级和进化路线的名字也换成英文
+    relation_en = {zh: RELATION_EN[key] for key, zh in RELATIONS.items()}
+    for link in data["links"]:
+        if link["type"] == "relation":
+            link["outLabel"], link["inLabel"] = relation_en[(link["outLabel"], link["inLabel"])]
+    for table, names in (("entry", ENTRY_LEVEL_EN), ("kind", KIND_LEVEL_EN)):
+        for row in data["levels"][table]:
+            row["name"] = names[row["level"]]
+    for path in data["levels"]["paths"]:
+        path["name"] = PATH_EN[path["key"]][0]
     return data
 
 
@@ -277,14 +319,19 @@ def render(data: SiteData) -> dict[str, bytes]:
         out[avatar] = clean.clean((PROFILE_DIR / profile.avatar).read_bytes())[0]
 
     env = _env()
+    page = page_data(data)
     html = env.get_template("index.html").render(
-        site=data, profile=profile, avatar=avatar, links=profile.link_items(), page=page_data(data),
+        site=data, profile=profile, avatar=avatar, links=profile.link_items(), page=page,
+        base_url=data.base_url,
         has_map=any(n["type"] == "entry" for n in data.graph["nodes"]),
     )
     out["index.html"] = html.encode("utf-8")
+    out["assets/card.png"] = sharecard.draw_card(page)
     from app.routes.graph import ORG_COLOR
     out["starmap.html"] = env.get_template("starmap.html").render(
-        profile=profile, kinds=ENTRY_KINDS, skill_categories=SKILL_CATEGORIES, org_color=ORG_COLOR,
+        name=pick(profile, "name"), kinds=[(key, kind_title(key), k.color) for key, k in ENTRY_KINDS.items()],
+        skill_categories=[(key, SKILL_EN[key].capitalize(), c.color) for key, c in SKILL_CATEGORIES.items()],
+        org_color=ORG_COLOR,
     ).encode("utf-8")
     out["data/graph.json"] = json.dumps(data.graph, ensure_ascii=False).encode("utf-8")
     for rel, src in GRAPH_ASSETS.items():

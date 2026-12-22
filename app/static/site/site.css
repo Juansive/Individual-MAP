@@ -17,7 +17,7 @@
   --accent: #f2c35b;      /* 唯一的强调色：星光淡金（site.js 里画布用的颜色要和这里一致） */
   --display: "Site Display", "Bahnschrift Condensed", Impact, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei", monospace;
-  --cn: "PingFang SC", "Microsoft YaHei", sans-serif;
+  --cn: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;   /* 正文：英文用系统字体，中文跟着换 */
   --left: 53vw;           /* 电脑上，左边留给固定的星图 */
 }
 * { box-sizing: border-box; }
@@ -227,6 +227,20 @@ html { color-scheme: dark; scroll-padding: 12vh 0; }       /* 滚动条用深色
 .hud a { color: var(--accent); }
 .no-js .hud { position: static; opacity: 1; visibility: visible; padding: 6vh 5vw 0; }
 
+/* 动画模式开关：首屏排在标志右边，翻到星图后挪到左上角；后面几屏内容占满宽度，先收起来 */
+#motion {
+  position: fixed; left: calc(4vw + 72px); top: calc(4.5vh + 6px); z-index: 4;
+  font: 12px/1 var(--mono); letter-spacing: .16em; color: var(--dim); white-space: nowrap;
+  opacity: 0; visibility: hidden; transition: opacity .6s, visibility .6s, left .6s, color .3s;
+}
+#motion::before { content: ""; position: absolute; inset: -14px -10px; }      /* 点击区域大一点，手机上好按 */
+#motion b { font-weight: 400; color: var(--accent); }
+#motion:hover { color: var(--fg); }
+.ready:not(.past-hero) #motion, .atlas-on #motion { opacity: 1; visibility: visible; }
+.past-hero #motion { left: 4vw; }
+.looping #motion { opacity: 0; transition: none; }
+.no-js #motion { display: none; }
+
 /* ───────── 关于我、技能：经历之后各占一屏 ───────── */
 .kicker { font: 13px/1 var(--mono); letter-spacing: .24em; color: var(--accent); margin: 0 0 22px; }
 .js .rise { opacity: 0; transform: translateY(24px); transition: opacity .9s, transform .9s; }
@@ -298,6 +312,8 @@ footer { position: relative; display: flex; justify-content: space-between; alig
   .detail { padding-left: 0; gap: 20px; }
   .js .hud { left: auto; right: 6vw; top: 0; bottom: auto; z-index: 4; font-size: 11px; }     /* 星图那一条的右上角 */
   .hud a { padding: 18px 0; }
+  #motion { font-size: 11px; }
+  .past-hero #motion { left: 6vw; top: 18px; }
   .steps, .tr a:not(.contact), .bl, .br { display: none; }
   .atlas { padding-right: 6vw; }
   .intro { min-height: 56vh; padding: 2vh 0 6vh; }
@@ -318,9 +334,10 @@ footer { position: relative; display: flex; justify-content: space-between; alig
   .name-meta { font-size: 11px; }
   .name-meta .cn { font-size: 16px; }
 }
-/* 减少动画：跟随系统设置（site.js 也会读这个设置，关掉开场和流星） */
+/* 简洁模式（html 上的 quick 由 site.js 加上：访客自己选的，或者系统开了“减少动画”） */
+.quick .row, .quick .rise, .quick .row-body, .quick .main, .quick .comet, .quick #motion { transition: none; }
+.quick .marquee, .quick .pulse::after, .quick .status .text::after { animation: none; }
+/* 不开脚本时没有开关，直接跟随系统设置 */
 @media (prefers-reduced-motion: reduce) {
-  .js .row, .js .rise, .js .row-body, .main, .comet { transition: none; }
-  .marquee { animation: none; }
-  .pulse::after, .js .status .text::after { animation: none; }
+  .no-js .marquee, .no-js .pulse::after { animation: none; }
 }

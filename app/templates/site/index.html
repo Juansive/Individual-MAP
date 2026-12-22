@@ -2,15 +2,31 @@
    内容都在 HTML 里（不开脚本也能看、搜索引擎能读到）；动画、星图和一步一屏由 assets/site.js 加上去。
    page 是 sitegen.page_data() 整理好的数据，同一份也以 JSON 写在页面末尾给 site.js 用。 #}
 {% set P = page.profile %}
-{% set words = (P.nameEn or '个人主页').split() %}
+{% set headline = P.headlineEn or profile.headline %}
+{% set words = (P.nameEn or 'PORTFOLIO').split() %}
 {% macro fx_icon() %}<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c.6 4.6 2.8 6.9 8 8-5.2 1.1-7.4 3.4-8 8-.6-4.6-2.8-6.9-8-8 5.2-1.1 7.4-3.4 8-8z" fill="currentColor"/></svg>{% endmacro %}
 <!doctype html>
-<html lang="zh-CN" class="no-js">
+<html lang="en" class="no-js">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ profile.name or '个人主页' }}{% if profile.headline %} · {{ profile.headline }}{% endif %}</title>
-  {% if profile.headline or profile.bio %}<meta name="description" content="{{ profile.headline or profile.bio[:80] }}">{% endif %}
+  <title>{{ P.nameEn or 'Portfolio' }}{% if headline %} · {{ headline }}{% endif %}</title>
+  {% set summary = [headline, P.statusText] | select | join(' — ') or page.about.lead %}
+  {% if summary %}<meta name="description" content="{{ summary }}">{% endif %}
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <meta name="theme-color" content="#0c0c0e">
+  {# 分享卡片：图片必须写完整网址，所以填了发布地址才有 #}
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ P.nameEn or 'Portfolio' }}">
+  {% if summary %}<meta property="og:description" content="{{ summary }}">{% endif %}
+  {% if base_url %}
+  <meta property="og:url" content="{{ base_url }}">
+  <meta property="og:image" content="{{ base_url }}assets/card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
   <link rel="preload" href="assets/fonts/BarlowCondensed-Bold.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="assets/site.css">
   <script>document.documentElement.className = "js";</script>
@@ -24,16 +40,16 @@
 <header class="hero layer" id="hero">
   <div class="hero-pin" id="heroPin">
     <div class="corner tl"><span class="logo">{{ words[0][:1] | upper }}{% if words | length > 1 %}<b>.</b>{{ words[-1][:1] | upper }}{% else %}<b>.</b>{% endif %}</span></div>
-    <nav class="corner tr" aria-label="链接">
+    <nav class="corner tr" aria-label="Links">
       {% for name, url in links %}<a href="{{ url }}" target="_blank" rel="noopener">{{ name | upper }}</a>{% endfor %}
       {% if P.email %}<a class="contact" href="#contact" data-mail>CONTACT →</a>{% endif %}
     </nav>
     <div class="name-block" id="nameBlock">
       <div class="name-meta">
-        {% if P.nameEn != P.name %}<span class="cn">{{ P.name }}</span>{% endif %}
+        {% if P.nameEn != P.name %}<span class="cn" lang="zh-CN">{{ P.name }}</span>{% endif %}
         {% if P.headlineEn %}<span>{{ P.headlineEn | upper }}</span>{% endif %}
       </div>
-      <h1 class="name" id="name">{{ P.nameEn or '个人主页' }}</h1>
+      <h1 class="name" id="name">{{ P.nameEn or 'PORTFOLIO' }}</h1>
       {% if P.status or P.statusText %}
       <p class="status" id="status">{% if P.status %}<i class="pulse"></i><span class="type">{{ P.status }}</span>{% endif %}<span class="text">{% if P.statusText %}{{ '— ' if P.status }}{{ P.statusText }}{% endif %}</span></p>
       {% endif %}
@@ -44,7 +60,9 @@
   </div>
 </header>
 
-<nav class="steps" id="steps" aria-label="板块"></nav>
+{# 动画模式开关：完整 / 简洁，选择记在访客的浏览器里（site.js） #}
+<button id="motion" type="button" title="Full: slow, cinematic transitions. Quick: fast page turns, no meteors.">MOTION: <b>FULL</b></button>
+<nav class="steps" id="steps" aria-label="Sections"></nav>
 {% if has_map %}<div class="hud"><a href="starmap.html">ENTER 3D →</a></div>{% endif %}
 
 <main class="atlas layer" id="atlas">
@@ -63,19 +81,19 @@
   {% for k in page.kinds %}
   <section class="group" id="group-{{ k.key }}" data-kind="{{ k.key }}">
     <h2 class="gh"><span class="gh-en" data-text="{{ k.en }}">{{ k.en }}</span>
-      <span class="gh-cn"><i style="background:{{ k.color }}"></i>{{ k.cn }} · {{ k.count }}</span></h2>
+      <span class="gh-cn" lang="zh-CN"><i style="background:{{ k.color }}"></i>{{ k.cn }} · {{ k.count }}</span></h2>
     <ol class="rows">
       {% for e in page.entries if e.kind == k.key %}
       <li class="row{{ ' featured' if e.fx }}" id="exp-{{ e.no }}" data-id="{{ e.id }}">
         <button class="row-head" type="button" aria-expanded="false" aria-controls="body-{{ e.no }}">
           <span class="num">{{ e.no }}</span>
           <span class="main">
-            <span class="title">{{ e.title }}{% if e.fx %}<span class="fx" title="代表作 · {{ e.fxName }}">{{ fx_icon() }}</span>{% endif %}</span>
+            <span class="title">{{ e.title }}{% if e.fx %}<span class="fx" title="Featured · {{ e.fxName }}">{{ fx_icon() }}</span>{% endif %}</span>
             <span class="line2">
               <span class="sub">{{ [e.org, e.role, e.level] | select | join(' · ') }}</span>
               <span class="side">
                 {% if e.date %}<span class="date">{{ e.date }}</span>{% endif %}
-                <span class="mag" title="成长等级 {{ e.lv }} / 5">{% for n in range(1, 6) %}<i{% if n <= e.lv %} class="on"{% endif %}></i>{% endfor %}</span>
+                <span class="mag" title="Depth {{ e.lv }} / 5">{% for n in range(1, 6) %}<i{% if n <= e.lv %} class="on"{% endif %}></i>{% endfor %}</span>
               </span>
             </span>
           </span>
@@ -111,28 +129,28 @@
   </section>
   {% endfor %}
 
-  {% if not page.entries %}<section class="intro" id="intro"><p class="kicker">这里还什么都没有。</p></section>{% endif %}
+  {% if not page.entries %}<section class="intro" id="intro"><p class="kicker">NOTHING HERE YET</p></section>{% endif %}
 </main>
 
 {# 经历之后的几屏：占满整个宽度，翻到这里星图就淡出 #}
 <div class="after layer" id="after">
   {% if page.about.lead %}
   <section class="about" id="about" data-stop="ABOUT">
-    <p class="kicker rise">ABOUT — 关于我</p>
-    <p class="lead rise{{ ' long' if page.about.lead | length > 48 }}">{{ page.about.lead }}</p>
+    <p class="kicker rise">ABOUT — <span lang="zh-CN">关于我</span></p>
+    <p class="lead rise{{ ' long' if page.about.long }}">{{ page.about.lead }}</p>
     {% if page.about.rest %}<p class="rest rise">{{ page.about.rest }}</p>{% endif %}
   </section>
   {% endif %}
 
   {% if page.skills %}
   <section class="skillset" id="skills" data-stop="SKILLS">
-    <h2 class="gh"><span class="gh-en" data-text="SKILLS">SKILLS</span><span class="gh-cn">技能 · {{ page.stats.skills }}</span></h2>
+    <h2 class="gh"><span class="gh-en" data-text="SKILLS">SKILLS</span><span class="gh-cn" lang="zh-CN">技能 · {{ page.stats.skills }}</span></h2>
     <dl>
       {% for c in page.skills %}
       {% set plain = page.skills | length == 1 and c.en == 'OTHERS' %}{# 全都没分类时，不写“未分类” #}
       <div class="cat rise{{ ' plain' if plain }}">
-        <dt>{{ '全部' if plain else c.en }}{% if not plain %}<small>{{ c.cn }}</small>{% endif %}</dt>
-        <dd>{% for s in c['items'] %}<span>{{ s.name }}{% if s.count > 1 %}<sup title="{{ s.count }} 段经历用到">{{ s.count }}</sup>{% endif %}</span>{% endfor %}</dd>
+        <dt>{{ 'All' if plain else c.en }}{% if not plain %}<small lang="zh-CN">{{ c.cn }}</small>{% endif %}</dt>
+        <dd>{% for s in c['items'] %}<span>{{ s.name }}{% if s.count > 1 %}<sup title="Used in {{ s.count }} experiences">{{ s.count }}</sup>{% endif %}</span>{% endfor %}</dd>
       </div>
       {% endfor %}
     </dl>
@@ -160,12 +178,12 @@
       </div>
     </div>
     {% endif %}
-    <footer><span>UPDATED {{ page.updated }}</span><button id="again" type="button" title="继续往下滑、点一下或长按，回到起点">BACK TO START</button><span>GENERATED BY INDIVIDUAL MAP</span></footer>
+    <footer><span>UPDATED {{ page.updated }}</span><button id="again" type="button" aria-label="Back to start" title="Hold, tap or keep scrolling to return to the start"><span>BACK TO START</span></button><span>GENERATED BY INDIVIDUAL MAP</span></footer>
   </section>
 </div>
 
 <div id="peek" aria-hidden="true"><img alt=""></div>
-<div id="lightbox" role="dialog" aria-modal="true" aria-label="大图" tabindex="-1"><img alt=""><div class="cap"></div></div>
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" tabindex="-1"><img alt=""><div class="cap"></div></div>
 
 <script type="application/json" id="page-data">{{ page | tojson }}</script>
 <script src="assets/site.js"></script>

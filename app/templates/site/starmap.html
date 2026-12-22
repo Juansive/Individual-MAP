@@ -1,11 +1,13 @@
 {# 个人网站里的只读星图（访客模式）。页面结构和 app/templates/graph.html 保持一致，graph.js 才能直接用；
    改了 graph.html 的结构，这里也要跟着改。?embed=1 是嵌在首页里的小窗：只留画布和右上角几个开关。 #}
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ profile.name or '我' }}的星图</title>
+  <title>{{ name ~ ' · ' if name }}Star Map</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
   <link rel="stylesheet" href="assets/graph.css">
   <style>
     /* 访客模式用不到的：点亮进度、抽屉把手、回素材库的按钮 */
@@ -32,23 +34,23 @@
 
   <div class="left-col">
   <div class="hud top-left">
-    <a class="back" href="index.html#atlas">← 返回主页</a>
-    <h1>✦ {{ profile.name or '我' }}的星图</h1>
-    <input id="search" type="search" placeholder="搜索节点，回车飞过去" autocomplete="off">
+    <a class="back" href="index.html#atlas">← BACK TO HOME</a>
+    <h1>✦ {{ name ~ ' · ' if name }}Star Map</h1>
+    <input id="search" type="search" placeholder="Search, then Enter to fly there" autocomplete="off">
     <div class="legend" id="legend">
-      {% for key, k in kinds.items() %}
-        <button type="button" class="legend-item" data-kind="{{ key }}" style="--c: {{ k.color }}" title="点击显示/隐藏" hidden><i></i>{{ k.label }}</button>
+      {% for key, label, color in kinds %}
+        <button type="button" class="legend-item" data-kind="{{ key }}" style="--c: {{ color }}" title="Show / hide" hidden><i></i>{{ label }}</button>
       {% endfor %}
-      {% for key, cat in skill_categories.items() %}
-        <span class="legend-item static" data-skillcat="{{ key }}" style="--c: {{ cat.color }}" hidden><i class="diamond"></i>{{ '技能' if not key else '技能·' ~ cat.label }}</span>
+      {% for key, label, color in skill_categories %}
+        <span class="legend-item static" data-skillcat="{{ key }}" style="--c: {{ color }}" hidden><i class="diamond"></i>{{ 'Skills' if not key else 'Skills · ' ~ label }}</span>
       {% endfor %}
-      <span class="legend-item static" style="--c: {{ org_color }}"><i class="hex"></i>机构</span>
-      <span class="legend-item static" id="legend-relation" style="--c: #ffcf7a" hidden><i class="line"></i>关联</span>
+      <span class="legend-item static" style="--c: {{ org_color }}"><i class="hex"></i>Organizations</span>
+      <span class="legend-item static" id="legend-relation" style="--c: #ffcf7a" hidden><i class="line"></i>Relations</span>
     </div>
   </div>
   <section class="hud achv" id="achv">
     <button type="button" class="achv-head" id="achv-toggle" aria-expanded="true">
-      <span>✦ 点亮进度</span><span class="achv-sum" id="achv-sum"></span><i class="chev">⌄</i>
+      <span>✦ Progress</span><span class="achv-sum" id="achv-sum"></span><i class="chev">⌄</i>
     </button>
     <div class="achv-body" id="achv-body"></div>
   </section>
@@ -56,29 +58,29 @@
   </div>
 
   <div class="hud top-right">
-    <label class="toggle">连线
+    <label class="toggle">Links
       <select id="linkmode">
-        <option value="simple">简洁</option>
-        <option value="all">全部</option>
-        <option value="noRelation">全部（不含关联）</option>
-        <option value="none">隐藏</option>
+        <option value="simple">Simple</option>
+        <option value="all">All</option>
+        <option value="noRelation">All except relations</option>
+        <option value="none">Hidden</option>
       </select>
     </label>
-    <label class="toggle"><input type="checkbox" id="layered"> 时间分层</label>
-    <label class="toggle"><input type="checkbox" id="lowfx"> 低特效</label>
-    <button type="button" id="reset">重置视角</button>
-    <button type="button" id="immersive" title="沉浸模式：隐藏所有面板，只看星图（快捷键 H）" aria-label="沉浸模式">👁</button>
-    <a class="fullscreen-link" href="starmap.html" target="_top" title="全屏查看，可以滚轮缩放"><button type="button">全屏 ↗</button></a>
+    <label class="toggle"><input type="checkbox" id="layered"> Layer by year</label>
+    <label class="toggle"><input type="checkbox" id="lowfx"> Low effects</label>
+    <button type="button" id="reset">Reset view</button>
+    <button type="button" id="immersive" title="Immersive mode: hide all panels (H)" aria-label="Immersive mode">👁</button>
+    <a class="fullscreen-link" href="starmap.html" target="_top" title="Open full screen, scroll to zoom"><button type="button">Full screen ↗</button></a>
   </div>
 
-  <button type="button" class="immersive-exit" id="immersive-exit" title="退出沉浸模式（Esc）" aria-label="退出沉浸模式">👁</button>
-  <div class="hud bottom-left hint">左键拖动旋转 · 右键拖动平移 · 滚轮缩放 · 拖动小球牵动网络 · 悬停查看 · 单击聚焦 · H 沉浸模式</div>
-  <a class="home-btn" href="index.html" aria-label="返回主页"></a>
+  <button type="button" class="immersive-exit" id="immersive-exit" title="Exit immersive mode (Esc)" aria-label="Exit immersive mode">👁</button>
+  <div class="hud bottom-left hint">Drag to rotate · Right-drag to pan · Scroll to zoom · Drag a sphere to pull the network · Hover for details · Click to focus · H for immersive</div>
+  <a class="home-btn" href="index.html" aria-label="Back to home"></a>
 
   <aside id="panel" class="panel" hidden></aside>
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="empty" class="empty" hidden>
-    <p class="empty-title">星图还没有星星</p>
+    <p class="empty-title">No stars yet</p>
   </div>
 
   <script src="assets/graph-lib.js"></script>

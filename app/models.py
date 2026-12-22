@@ -129,6 +129,11 @@ RELATIONS: dict[str, tuple[str, str]] = {
 }
 
 
+def split_lines(text: str) -> list[str]:
+    """成果要点：一行一条，去掉行首的项目符号和空行。"""
+    return [line.strip(" -•\t") for line in text.splitlines() if line.strip(" -•\t")]
+
+
 class EntrySkillLink(SQLModel, table=True):
     entry_id: int = Field(foreign_key="entry.id", primary_key=True)
     skill_id: int = Field(foreign_key="skill.id", primary_key=True)
@@ -138,6 +143,7 @@ class Skill(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(index=True, unique=True)
     category: str = ""
+    name_en: str = ""      # 英文名，个人网站上用；不填就显示 name
 
     entries: list["Entry"] = Relationship(back_populates="skills", link_model=EntrySkillLink)
 
@@ -156,6 +162,12 @@ class Entry(SQLModel, table=True):
     featured: bool = False      # 代表作（最多 FEATURED_MAX 条）
     featured_style: str = ""    # 代表作的星图特效，FEATURED_STYLES 的 key；取消代表作后保留，再设回来还是它
     visibility: str = ""        # VIS_DEFAULT / VIS_PUBLIC / VIS_PRIVATE
+    # 英文版（选填）：个人网站优先显示，没填的显示上面的中文（见 app/english.py）
+    title_en: str = ""
+    org_en: str = ""
+    role_en: str = ""
+    description_en: str = ""
+    highlights_en: str = ""
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
     updated_at: NaiveDatetime = Field(default_factory=datetime.now)
 
@@ -173,7 +185,7 @@ class Entry(SQLModel, table=True):
         return fmt(self.start)
 
     def highlight_lines(self) -> list[str]:
-        return [line.strip(" -•\t") for line in self.highlights.splitlines() if line.strip(" -•\t")]
+        return split_lines(self.highlights)
 
 
 class EntryLink(SQLModel, table=True):
@@ -237,6 +249,7 @@ class Profile(SQLModel, table=True):
     name: str = ""       # 姓名，网站标题
     headline: str = ""   # 一句话介绍，比如“软件工程大三 · 后端方向”
     bio: str = ""        # 简介，可以多行
+    bio_en: str = ""     # 英文简介，网站优先显示；不填就显示 bio
     email: str = ""
     links: str = ""      # 一行一个：名称 | 网址
     avatar: str = ""     # 头像文件名（在 data/profile/ 里），空表示没有头像
