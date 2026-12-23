@@ -2,6 +2,7 @@
 import io
 import zipfile
 
+from app.web import big_numbers
 from tests.conftest import png
 
 
@@ -53,3 +54,21 @@ def test_markdown_export_and_full_backup(client, make_entry):
     names = zipfile.ZipFile(io.BytesIO(resp.content)).namelist()
     assert "map.db" in names
     assert any(n.startswith("vault/2023/") for n in names)
+
+def test_kind_tabs_count_and_keep_other_filters(client, make_entry):
+    make_entry(kind="project", title="项目甲", start="2024-03")
+    make_entry(kind="project", title="项目乙", start="2023-03")
+    make_entry(kind="award", title="奖项丙", start="2024-05")
+
+    page = client.get("/?year=2024&kind=award").text
+    assert 'href="/?kind=project&amp;year=2024"' in page   # 换类型时保留年份
+    assert 'href="/?year=2024"' in page                    # “全部”只去掉类型
+    assert "项目经历 <span>2</span>" in page               # 数量按全部经历算
+    assert "志愿公益 <span>" not in page                   # 一条都没有的类型不占地方
+    assert "奖项丙" in page and "项目甲" not in page
+
+
+def test_big_numbers_marks_results_only():
+    assert big_numbers("从 82% 提升到 91.5%，1,200 人") == "从 <em>82%</em> 提升到 <em>91.5%</em>，<em>1,200</em> 人"
+    assert big_numbers("升到 Lv5，v1.0 在 2024 年 3月发布") == "升到 Lv5，v1.0 在 2024 年 3月发布"   # 等级、版本、年月不算
+    assert big_numbers("<b>it's 3</b>") == "&lt;b&gt;it&#39;s <em>3</em>&lt;/b&gt;"                  # 不会混进网页代码

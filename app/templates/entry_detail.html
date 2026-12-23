@@ -1,146 +1,163 @@
 {% extends "base.html" %}
-{% from "_macros.html" import kind_chip, issue_badges, file_tile, vis_switch, file_vis_actions %}
+{% from "_macros.html" import kind_chip, issue_badges, vis_switch, file_vis_actions %}
 {% block title %}{{ entry.title }}{% endblock %}
 {% block content %}
 {% set here = '/entries/%d' % entry.id %}
-<div class="page-head">
-  <a class="back" href="/">← 素材库</a>
-  <div class="title-row">
-    <div>
-      <div class="detail-kind">{{ kind_chip(entry.kind) }} <span class="period">{{ entry.period_text() }}</span></div>
-      <h1>{{ entry.title }}</h1>
-      {% if entry.org or entry.role or entry.level %}
-        <p class="entry-meta big">{{ [entry.org, entry.role, entry.level] | select | join(' · ') }}</p>
-      {% endif %}
-    </div>
+<article class="detail">
+<a class="back" href="/">← 素材库</a>
+<header>
+  <p class="detail-kind">{{ kind_chip(entry.kind) }}{% if entry.featured %} <span class="star">★ 代表作</span>{% endif %}</p>
+  <h1>{{ entry.title }}</h1>
+  <div class="detail-bar">
+    <p class="entry-meta">{{ [entry.org, entry.role, entry.level, entry.period_text()] | select | join(' · ') }}</p>
     <div class="head-actions">
       {{ vis_switch(here ~ '/visibility', entry.visibility, here, entry.title) }}
-      <form method="post" action="{{ here }}/feature">
-        {% if entry.featured %}
-          <button class="btn featured-on" title="点击取消代表作">🏅 代表作</button>
-        {% else %}
-          <button class="btn" title="最有含金量的经历，最多 {{ FEATURED_MAX }} 条">🏅 设为代表作</button>
-        {% endif %}
-      </form>
       <a class="btn primary" href="{{ here }}/edit">编辑</a>
-      <form method="post" action="{{ here }}/delete" data-confirm="删除「{{ entry.title }}」？它的证明文件不会被删除，会放回待归类（私密的放进私密文件夹）。">
-        <button class="btn ghost danger">删除</button>
-      </form>
+      <details class="more" data-menu>
+        <summary class="btn" aria-label="更多操作">⋯</summary>
+        <div class="menu right">
+          <form method="post" action="{{ here }}/feature">
+            <button title="最有含金量的经历，最多 {{ FEATURED_MAX }} 条">{{ '取消代表作' if entry.featured else '设为代表作' }}</button>
+          </form>
+          <form method="post" action="{{ here }}/delete" data-confirm="删除「{{ entry.title }}」？它的证明文件不会被删除，会放回待归类（私密的放进私密文件夹）。">
+            <button class="danger">删除</button>
+          </form>
+        </div>
+      </details>
     </div>
   </div>
-</div>
+</header>
 
 {% if entry.visibility == VIS_PRIVATE %}
   <div class="notice private-notice">🔒 这条经历在私密文件夹里，它和它的证明文件都不会出现在个人网站上。</div>
 {% endif %}
-
 {% if issues %}
   <div class="notice">待完善：{{ issue_badges(issues) }} <a href="{{ here }}/edit">去补全 →</a></div>
 {% endif %}
 
-{% if entry.featured %}
-  {# 代表作在星图里的专属特效：点一下就换 #}
-  {% set current_style = entry.featured_style or default_featured_style(entry.kind) %}
-  <section class="card style-picker">
-    <form method="post" action="{{ here }}/feature-style">
-      <div class="style-head">
-        <h2>🏅 星图特效</h2>
-        <span class="muted">代表作在星图里的专属效果，点一下就换</span>
-        <button class="btn small" name="style" value="random">🎲 随机换一个</button>
-      </div>
-      <div class="style-grid">
-        {% for key, s in FEATURED_STYLES.items() %}
-          <button class="style-option {{ 'current' if key == current_style }}" name="style" value="{{ key }}" title="{{ s.desc }}">
-            <img src="{{ static_url('featured/' ~ key ~ '.png') }}" alt="{{ s.name }}" loading="lazy">
-            <span class="style-name">{{ s.icon }} {{ s.name }}{% if key == current_style %} · 当前{% endif %}</span>
-            <span class="style-desc">{{ s.desc }}</span>
-          </button>
-        {% endfor %}
-      </div>
-    </form>
-  </section>
-{% endif %}
-
 <div class="detail-grid">
-  <section class="card">
-    <h2>描述</h2>
-    {% if entry.description %}<p class="prose">{{ entry.description }}</p>{% else %}<p class="muted">还没写描述。</p>{% endif %}
+  <div>
+    {# 短描述当大字引言，长的用普通字号，免得读着累 #}
+    {% if entry.description %}<p class="prose {{ 'lead' if entry.description | length <= 90 }}">{{ entry.description }}</p>
+    {% else %}<p class="muted">还没写描述。</p>{% endif %}
 
-    <h2>成果要点</h2>
     {% if entry.highlight_lines() %}
-      <ul class="highlights">{% for h in entry.highlight_lines() %}<li>{{ h }}</li>{% endfor %}</ul>
-    {% else %}<p class="muted">还没写成果要点。</p>{% endif %}
-
-    <h2>技能</h2>
-    {% if entry.skills %}
-      <div class="chips">{% for s in entry.skills %}<a class="chip" href="/?skill={{ s.name | urlencode }}">{{ s.name }}</a>{% endfor %}</div>
-    {% else %}<p class="muted">还没有技能标签。</p>{% endif %}
-
-    <h2>关联经历</h2>
-    {% if links %}
-      <ul class="link-list">
-        {% for link in links %}
-          <li>
-            <span class="rel">{{ link.label }}</span>
-            {{ kind_chip(link.entry.kind) }}
-            <a href="/entries/{{ link.entry.id }}">{{ link.entry.title }}</a>
-            <span class="muted small">{{ link.entry.period_text() }}</span>
-            <form method="post" action="/links/{{ link.id }}/delete" class="inline-form">
-              <input type="hidden" name="next" value="{{ here }}">
-              <button class="link-btn danger" title="取消关联">✕</button>
-            </form>
-          </li>
-        {% endfor %}
-      </ul>
-    {% else %}<p class="muted">比如：这个奖来自哪个项目、这个社团是在哪段学习期间参加的。</p>{% endif %}
-    {% if other_entries %}
-      <form class="link-form" method="post" action="{{ here }}/links">
-        <select name="relation" aria-label="关系">
-          {% for value, label in link_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-        </select>
-        <select name="target_id" required aria-label="关联到哪条经历">
-          <option value="">选择经历…</option>
-          {% for e in other_entries %}<option value="{{ e.id }}">{{ e.title }}（{{ e.period_text() }}）</option>{% endfor %}
-        </select>
-        <button class="btn">添加关联</button>
-      </form>
+      <ul class="highlights" aria-label="成果要点">{% for h in entry.highlight_lines() %}<li>{{ big_numbers(h) }}</li>{% endfor %}</ul>
     {% endif %}
-  </section>
 
-  <section class="card">
-    <h2>证明文件 <span class="muted small">{{ entry.attachments | length }}</span></h2>
-    {% if entry.attachments and entry.visibility == VIS_DEFAULT %}<p class="muted small">公开这条经历后，才能公开它的证明文件；默认都不公开。</p>{% endif %}
-    {% if entry.attachments %}
-      <div class="file-grid">
-        {% for att in entry.attachments %}
-          {% call file_tile(att, here) %}
-            {% if entry.visibility != VIS_PRIVATE %}{{ file_vis_actions(att, here, entry.visibility == VIS_PUBLIC) }}{% endif %}
-            <form method="post" action="/files/{{ att.id }}/assign"><input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="entry_id" value=""><button class="link-btn">放回待归类</button></form>
-          {% endcall %}
-        {% endfor %}
+    <section>
+      <h2>技能</h2>
+      {% if entry.skills %}
+        <div class="chips">{% for s in entry.skills %}<a class="chip" href="/?skill={{ s.name | urlencode }}">{{ s.name }}</a>{% endfor %}</div>
+      {% else %}<p class="muted">还没有技能标签。</p>{% endif %}
+    </section>
+
+    <section>
+      <h2>关联经历</h2>
+      {% if links %}
+        <ul class="link-list">
+          {% for link in links %}
+            <li>
+              <span class="rel">{{ link.label }}</span>
+              <a href="/entries/{{ link.entry.id }}">{{ link.entry.title }}</a>
+              {{ kind_chip(link.entry.kind) }}
+              <form method="post" action="/links/{{ link.id }}/delete" class="inline-form">
+                <input type="hidden" name="next" value="{{ here }}">
+                <button class="link-btn danger" title="取消关联" aria-label="取消和「{{ link.entry.title }}」的关联">✕</button>
+              </form>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}<p class="muted">比如：这个奖来自哪个项目、这个社团是在哪段学习期间参加的。</p>{% endif %}
+      {% if other_entries %}
+        <details class="fold">
+          <summary>添加关联</summary>
+          <form class="link-form" method="post" action="{{ here }}/links">
+            <select name="relation" aria-label="关系">
+              {% for value, label in link_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+            <select name="target_id" required aria-label="关联到哪条经历">
+              <option value="">选择经历…</option>
+              {% for e in other_entries %}<option value="{{ e.id }}">{{ e.title }}（{{ e.period_text() }}）</option>{% endfor %}
+            </select>
+            <button class="btn">添加</button>
+          </form>
+        </details>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside>
+    <h2 class="sr-only">证明文件</h2>
+    {% for att in entry.attachments %}
+      {# data-att-id：可以拖到导航栏的「私密」 #}
+      <div class="proof" draggable="true" data-att-id="{{ att.id }}">
+        <a class="proof-preview" href="/files/{{ att.id }}" target="_blank" rel="noopener">
+          {% if att.is_image %}<img src="/files/{{ att.id }}" alt="{{ att.original_name }}" loading="lazy">
+          {% else %}<span class="file-ext {{ 'pdf' if att.is_pdf }}">{{ att.ext }}</span>{% endif %}
+        </a>
+        <div class="proof-foot">
+          <div>
+            <div class="file-name" title="{{ att.original_name }}">{{ att.original_name }}</div>
+            <div class="file-sub">{{ filesize(att.size) }}{% if att.is_private %} · 私密{% elif att.visibility == VIS_PUBLIC %} · 公开{% endif %}</div>
+          </div>
+          <details class="more" data-menu>
+            <summary aria-label="「{{ att.original_name }}」的操作">⋯</summary>
+            <div class="menu right">
+              {% if entry.visibility != VIS_PRIVATE %}{{ file_vis_actions(att, here, entry.visibility == VIS_PUBLIC) }}{% endif %}
+              <form method="post" action="/files/{{ att.id }}/reveal"><input type="hidden" name="next" value="{{ here }}"><button>在文件夹中显示</button></form>
+              <form method="post" action="/files/{{ att.id }}/assign"><input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="entry_id" value=""><button>放回待归类</button></form>
+              <form method="post" action="/files/{{ att.id }}/delete" data-confirm="把「{{ att.original_name }}」移到回收目录 data/trash？"><input type="hidden" name="next" value="{{ here }}"><button class="danger">移除</button></form>
+            </div>
+          </details>
+        </div>
       </div>
-    {% endif %}
+    {% endfor %}
+    {% if entry.attachments and entry.visibility == VIS_DEFAULT %}<p class="hint">公开这条经历后，才能公开它的证明文件。</p>{% endif %}
 
     <form method="post" action="{{ here }}/files" enctype="multipart/form-data">
       <label class="dropzone" data-autosubmit>
         <input type="file" name="files" multiple>
-        <span class="dz-text">拖入文件或点击上传，自动保存</span>
+        <span class="dz-text">拖入证明文件，或点击上传</span>
       </label>
     </form>
-
     {% if inbox_files %}
       <form class="attach-inbox" method="post" action="" data-dynamic-action>
         <input type="hidden" name="next" value="{{ here }}">
         <input type="hidden" name="entry_id" value="{{ entry.id }}">
         <select data-action-select aria-label="从待归类选择文件">
-          <option value="">从待归类中选择文件…</option>
+          <option value="">从待归类中选择…</option>
           {% for att in inbox_files %}<option value="/files/{{ att.id }}/assign">{{ att.original_name }}</option>{% endfor %}
         </select>
         <button class="btn">归到这里</button>
       </form>
     {% endif %}
-  </section>
+
+    {% if entry.featured %}
+      {# 代表作在星图里的专属特效：平时一行，点「更换」展开。换完带着 #fx 回来，app.js 会让它保持展开 #}
+      {% set current_style = entry.featured_style or default_featured_style(entry.kind) %}
+      <details class="fx" id="fx">
+        <summary>
+          <img src="{{ static_url('featured/' ~ current_style ~ '.png') }}" alt="">
+          <span>星图特效<br><span class="muted">{{ FEATURED_STYLES[current_style].name }}</span></span>
+          <span class="fx-go">更换</span>
+        </summary>
+        <form method="post" action="{{ here }}/feature-style">
+          <input type="hidden" name="next" value="{{ here }}#fx">
+          <div class="style-grid">
+            {% for key, s in FEATURED_STYLES.items() %}
+              <button class="style-option {{ 'current' if key == current_style }}" name="style" value="{{ key }}" title="{{ s.desc }}" {% if key == current_style %}aria-current="true"{% endif %}>
+                <img src="{{ static_url('featured/' ~ key ~ '.png') }}" alt="" loading="lazy">{{ s.name }}
+              </button>
+            {% endfor %}
+          </div>
+          <button class="btn small" name="style" value="random">随机换一个</button>
+        </form>
+      </details>
+    {% endif %}
+  </aside>
 </div>
 
 <p class="muted small">创建于 {{ entry.created_at.strftime('%Y-%m-%d %H:%M') }} · 更新于 {{ entry.updated_at.strftime('%Y-%m-%d %H:%M') }}</p>
+</article>
 {% endblock %}

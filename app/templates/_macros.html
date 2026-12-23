@@ -13,17 +13,17 @@
   {% elif v == VIS_PRIVATE %}<span class="vis-badge private" title="在私密文件夹里，不会出现在个人网站上">🔒 私密</span>{% endif %}
 {%- endmacro %}
 
-{# 三档开关：🔒 私密 / 不公开 / 🌐 公开。从私密切走要二次确认（按钮上的 data-confirm + 隐藏的 confirm=1） #}
+{# 三档开关：私密 / 不公开 / 公开。从私密切走要二次确认（按钮上的 data-confirm + 隐藏的 confirm=1） #}
 {% macro vis_switch(action, current, next_url, name) -%}
   {% set from_private = current == VIS_PRIVATE %}
   <form method="post" action="{{ action }}" class="vis-switch" title="个人网站上是否显示">
     <input type="hidden" name="next" value="{{ next_url }}">
     {% if from_private %}<input type="hidden" name="confirm" value="1">{% endif %}
-    <button name="value" value="{{ VIS_PRIVATE }}" class="{{ 'on private' if from_private }}" {{ 'disabled' if from_private }}>🔒 私密</button>
+    <button name="value" value="{{ VIS_PRIVATE }}" class="{{ 'on private' if from_private }}" {{ 'disabled' if from_private }}>私密</button>
     <button name="value" value="{{ VIS_DEFAULT }}" class="{{ 'on' if current == VIS_DEFAULT }}" {{ 'disabled' if current == VIS_DEFAULT }}
       {% if from_private %}data-confirm="「{{ name }}」在私密文件夹里，确定要移出吗？"{% endif %}>不公开</button>
     <button name="value" value="{{ VIS_PUBLIC }}" class="{{ 'on public' if current == VIS_PUBLIC }}" {{ 'disabled' if current == VIS_PUBLIC }}
-      {% if from_private %}data-confirm="「{{ name }}」在私密文件夹里，确定要公开到个人网站吗？"{% endif %}>🌐 公开</button>
+      {% if from_private %}data-confirm="「{{ name }}」在私密文件夹里，确定要公开到个人网站吗？"{% endif %}>公开</button>
   </form>
 {%- endmacro %}
 
@@ -62,6 +62,25 @@
     <div class="entry-foot">
       {% if e.attachments %}<span class="file-count">📎 {{ e.attachments | length }}</span>{% endif %}
       {{ issue_badges(issues) }}
+    </div>
+  </a>
+{%- endmacro %}
+
+{# 首页的一行经历。data-entry-id 用来拖到导航栏的「私密」 #}
+{% macro entry_row(e) -%}
+  {% set files = e.attachments | length %}
+  <a class="entry-row" href="/entries/{{ e.id }}" data-entry-id="{{ e.id }}">
+    <div>
+      <h3>{{ e.title }}{% if e.featured %} <span class="star" role="img" aria-label="代表作" title="代表作">★</span>{% endif %}</h3>
+      <p class="entry-meta">{{ [e.org, e.role, e.level] | select | join(' · ') }}</p>
+      {{ issue_badges(check_entry(e)) }}
+    </div>
+    {{ kind_chip(e.kind) }}
+    <div class="entry-side">
+      <span class="period">{{ e.period_text() }}</span>
+      <span class="entry-state">{{ [
+        '公开' if e.visibility == VIS_PUBLIC else ('私密' if e.visibility == VIS_PRIVATE else ''),
+        '%d 个文件' % files if files else ''] | select | join(' · ') }}</span>
     </div>
   </a>
 {%- endmacro %}

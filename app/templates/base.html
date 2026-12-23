@@ -8,18 +8,23 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/"><span class="brand-dot"></span>Individual Map</a>
+    <a class="brand" href="/">INDIVIDUAL MAP</a>
     <nav>
       <a href="/" class="{{ 'active' if nav == 'entries' }}">素材库</a>
       {% set n_inbox = inbox_count() %}
       <a href="/inbox" class="{{ 'active' if nav == 'inbox' }}">待归类{% if n_inbox %}<span class="count">{{ n_inbox }}</span>{% endif %}</a>
-      <a href="/private" class="{{ 'active' if nav == 'private' }}" data-private-drop title="私密文件夹：也可以把文件或经历拖到这里">🔒 私密</a>
-      <a href="/skills" class="{{ 'active' if nav == 'skills' }}">技能·机构</a>
-      <a href="/graph" class="{{ 'active' if nav == 'graph' }}">✦ 星图</a>
-      <a href="/site" class="{{ 'active' if nav == 'site' }}">🌐 个人主页</a>
-      <a href="/export" class="{{ 'active' if nav == 'export' }}">导出与备份</a>
+      <a href="/graph" class="{{ 'active' if nav == 'graph' }}">星图</a>
+      <a href="/site" class="{{ 'active' if nav == 'site' }}">个人主页</a>
+      <a href="/private" class="{{ 'active' if nav == 'private' }}" data-private-drop title="私密文件夹：也可以把文件或经历拖到这里">私密</a>
+      <details class="nav-more" data-menu>
+        <summary class="{{ 'active' if nav in ('skills', 'export') }}">更多 ▾</summary>
+        <div class="menu">
+          <a href="/skills">技能·机构</a>
+          <a href="/export">导出与备份</a>
+        </div>
+      </details>
     </nav>
-    <a class="btn primary" href="/entries/new">+ 新建条目</a>
+    <a class="btn" href="/entries/new">新建条目</a>
   </header>
 
   {% set msg = request.query_params.get('msg') %}

@@ -55,7 +55,7 @@
     {% endif %}
     {% if changes.added_files %}
       <h2>📎 {{ '会公开的证明文件' if changes.first_time else '新公开的证明文件' }} <span class="muted small">{{ changes.added_files | length }}</span></h2>
-      <p class="muted small">这里是原文件名，只有你看得到；网站上显示成「证明 1」「证明 2」。图片里的定位、拍摄时间等信息会自动去掉。</p>
+      <p class="muted small">这里是原文件名，只有你看得到；网站上显示成「Proof 1」「Proof 2」。图片里的定位、拍摄时间等信息会自动去掉。</p>
       <ul class="change-list files">
         {% for c in changes.added_files %}
           <li class="{{ 'flagged' if c.flagged }}">

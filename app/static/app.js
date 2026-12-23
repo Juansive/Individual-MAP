@@ -1,4 +1,4 @@
-// 页面上的少量交互：拖拽上传、技能快捷添加、删除确认、"至今"开关、拖到「🔒 私密」。
+// 页面上的少量交互：拖拽上传、技能快捷添加、删除确认、"至今"开关、拖到「私密」、快速记录展开收起、下拉菜单、筛选。
 
 // 拖拽上传：.dropzone 内含一个 file input。
 // 多次拖入或多次点选的文件会累加（方便从不同文件夹分批选），每个文件都可以单独移除。
@@ -101,7 +101,7 @@ document.querySelectorAll("form[data-dynamic-action]").forEach((form) => {
   });
 });
 
-// 把文件卡片或经历卡片拖到导航栏的「🔒 私密」上，就设为私密（放进私密不需要确认，移出才需要）
+// 把文件卡片或经历卡片拖到导航栏的「私密」上，就设为私密（放进私密不需要确认，移出才需要）
 const PRIVATE_DRAG = "application/x-imap-private";
 const privateDrop = document.querySelector("[data-private-drop]");
 if (privateDrop) {
@@ -184,3 +184,39 @@ if (avatarInput) {
     box.querySelector(".avatar").replaceWith(img);
   });
 }
+
+// 首页的快速记录：点进去才展开；什么都没写时，点别处就收回一行
+const quick = document.querySelector("[data-quick]");
+if (quick) {
+  const open = (on) => quick.classList.toggle("open", on);
+  const isEmpty = () => !quick.elements.title.value.trim() && !quick.elements.note.value.trim() && !quick.elements.files.files.length;
+  quick.addEventListener("focusin", () => open(true));
+  document.addEventListener("pointerdown", (e) => { if (!quick.contains(e.target) && isEmpty()) open(false); });
+  // 从电脑里拖文件进来时先展开，露出放文件的框
+  document.addEventListener("dragenter", (e) => { if (e.dataTransfer?.types.includes("Files")) open(true); });
+  if (!isEmpty()) open(true);  // 按“后退”回来时浏览器会恢复没保存的内容
+}
+
+// 下拉菜单（导航栏的「更多」、详情页的「⋯」）：点别处或按 Esc 收起
+document.querySelectorAll("details[data-menu]").forEach((menu) => {
+  document.addEventListener("pointerdown", (e) => { if (!menu.contains(e.target)) menu.open = false; });
+  menu.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !menu.open) return;
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  });
+});
+
+// 首页筛选：下拉框、勾选框一改就生效；没填的不写进网址
+const filters = document.querySelector("form[data-autosubmit-form]");
+if (filters) {
+  filters.addEventListener("change", (e) => { if (e.target.matches("select, input[type=checkbox]")) filters.requestSubmit(); });
+  filters.addEventListener("submit", () => {
+    const empty = [...filters.elements].filter((el) => el.name && !el.value);
+    empty.forEach((el) => { el.disabled = true; });
+    setTimeout(() => empty.forEach((el) => { el.disabled = false; }));  // 点“后退”回来时还能用
+  });
+}
+
+// 详情页：换完星图特效回来时（网址带 #fx）保持展开，方便连着试
+if (location.hash === "#fx") document.getElementById("fx")?.setAttribute("open", "");

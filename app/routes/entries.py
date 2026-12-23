@@ -1,8 +1,10 @@
-"""条目：列表 / 时间轴、快速记录、新建、编辑、删除。"""
+"""条目：首页列表、快速记录、新建、编辑、删除。"""
 import random
 import re
+from collections import Counter
 from datetime import datetime
 from itertools import groupby
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request
 from sqlmodel import Session, func, select
@@ -75,7 +77,7 @@ def apply_form(entry: Entry, form) -> list[str]:
 
 @router.get("/")
 def index(request: Request, q: str = "", kind: str = "", year: str = "", skill: str = "",
-          todo: bool = False, featured: bool = False, view: str = "timeline",
+          todo: bool = False, featured: bool = False,
           session: Session = Depends(get_session)):
     all_entries = list(session.exec(select(Entry)).all())
 
@@ -98,17 +100,31 @@ def index(request: Request, q: str = "", kind: str = "", year: str = "", skill: 
     groups = [(y, list(items)) for y, items in groupby(shown, key=lambda e: e.start[:4] or "未注明时间")]
     skills = [s for s in session.exec(select(Skill).order_by(Skill.name)).all() if s.entries]
 
+    # 类型那一行：全部、代表作、有经历的类型。点了换类型，保留搜索、年份等其他筛选
+    kept = {"q": q, "year": year, "skill": skill, "todo": "1" if todo else ""}
+
+    def tab(label: str, count: int, active: bool, **own) -> dict:
+        query = urlencode({k: v for k, v in {**own, **kept}.items() if v})
+        return {"label": label, "count": count, "active": active, "url": f"/?{query}" if query else "/"}
+
+    per_kind = Counter(e.kind for e in all_entries)
+    featured_count = sum(1 for e in all_entries if e.featured)
+    tabs = [tab("全部", len(all_entries), not kind and not featured)]
+    if featured_count or featured:
+        tabs.append(tab("★ 代表作", featured_count, featured, featured="1"))
+    tabs += [tab(k.label, per_kind[key], kind == key, kind=key)
+             for key, k in ENTRY_KINDS.items() if per_kind[key] or kind == key]
+
     return templates.TemplateResponse(request, "index.html", {
         "nav": "entries",
         "entries": shown,
         "groups": groups,
         "total": len(all_entries),
         "todo_count": sum(1 for e in all_entries if check_entry(e)),
-        "featured_count": sum(1 for e in all_entries if e.featured),
+        "tabs": tabs,
         "years": sorted({e.start[:4] for e in all_entries if e.start}, reverse=True),
         "skills": skills,
         "q": q, "kind": kind, "year": year, "skill": skill, "todo": todo, "featured": featured,
-        "view": view if view in ("timeline", "list") else "timeline",
         "filtering": bool(q or kind or year or skill or todo or featured),
     })
 

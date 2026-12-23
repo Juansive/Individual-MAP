@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-head">
   <h1>🔒 私密文件夹</h1>
-  <p class="muted">身份证、护照、合同这类私人资料放在这里，<b>永远不会出现在个人网站上</b>；想公开或移出，都要再确认一次。文件名像这类资料的，上传时会自动放进来。在其他页面，也可以把文件或经历直接拖到顶部的「🔒 私密」上。</p>
+  <p class="muted">身份证、护照、合同这类私人资料放在这里，<b>永远不会出现在个人网站上</b>；想公开或移出，都要再确认一次。文件名像这类资料的，上传时会自动放进来。在其他页面，也可以把文件或经历直接拖到顶部的「私密」上。</p>
 </div>
 
 <form class="card" method="post" action="/private/upload" enctype="multipart/form-data">
@@ -75,7 +75,7 @@
 {% if entries %}
   <h2 class="section-title">私密经历 <span class="muted small">{{ entries | length }}</span></h2>
   <p class="muted small">这些经历和它们的证明文件都不会出现在个人网站上。到详情页可以移出。</p>
-  <div class="year-items">
+  <div class="card-grid">
     {% for e in entries %}{{ entry_card(e) }}{% endfor %}
   </div>
 {% endif %}

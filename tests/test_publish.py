@@ -140,7 +140,7 @@ def test_published_photo_has_no_location_or_original_name(client, make_entry, re
     client.post("/site/profile", data={"name": "张小明"}, files={"avatar": ("me.jpg", jpeg(), "image/jpeg")})
     set_repo(client, remote)
     page = client.get("/site/publish").text
-    assert "2021001234_张小明" in page and "证明 1" in page  # 清单上给自己看原文件名
+    assert "2021001234_张小明" in page and "Proof 1" in page  # 清单上给自己看原文件名
     assert "已发布" in do_publish(client).text
     for path in (f"files/f{fid}.jpg", "assets/avatar.jpg"):
         blob = subprocess.run(["git", "--git-dir", str(remote), "show", f"main:{path}"], capture_output=True, check=True)

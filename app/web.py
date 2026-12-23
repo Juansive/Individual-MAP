@@ -1,11 +1,13 @@
 """页面渲染和路由共用的小工具。"""
 import mimetypes
+import re
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 from sqlmodel import Session, func, select
 from starlette.datastructures import FormData, UploadFile
 
@@ -44,6 +46,16 @@ def static_url(path: str) -> str:
     return f"/static/{path}?v={version}"
 
 
+# 成果里的数字：82%、1400、1,200、3.5。跟在字母后面的（Lv5、v1.0）和年月（2024 年）不算
+_NUMBER = re.compile(r"((?<![A-Za-z\d.,])\d+(?:[.,]\d+)*%?(?![.,]?\d)(?!\s*[年月]))")
+
+
+def big_numbers(text: str) -> Markup:
+    """把一条成果里的数字包上 <em>，详情页用大字显示。文字先转义，不会混进网页代码。"""
+    parts = _NUMBER.split(text)   # 有括号的 split：奇数位是数字，偶数位是其余文字
+    return Markup("").join(Markup("<em>%s</em>") % p if i % 2 else escape(p) for i, p in enumerate(parts))
+
+
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
 templates.env.globals.update(
     static_url=static_url,
@@ -56,6 +68,7 @@ templates.env.globals.update(
     check_entry=check_entry,
     inbox_count=inbox_count,
     filesize=format_size,
+    big_numbers=big_numbers,
 )
 
 
