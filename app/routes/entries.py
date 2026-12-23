@@ -13,6 +13,7 @@ from app.dates import read_month
 from app.db import get_session
 from app.models import (ENTRY_KINDS, FEATURED_MAX, FEATURED_STYLES, VIS_PRIVATE, Attachment, Entry, Skill,
                         default_featured_style)
+from app.orgs import group_orgs
 from app.routes.links import LINK_CHOICES, delete_links_of, links_of
 from app.web import back_to, get_or_404, inbox_files_query, redirect, save_form_files, sort_entries, templates
 
@@ -138,6 +139,7 @@ def new_form(request: Request, session: Session = Depends(get_session)):
         "entry": Entry(title="", kind=request.query_params.get("kind", "project")),
         "skill_text": "",
         "all_skills": session.exec(select(Skill).order_by(Skill.name)).all(),
+        "all_orgs": sorted(group_orgs(session.exec(select(Entry)).all())),
     })
 
 
@@ -173,6 +175,7 @@ def edit_form(request: Request, entry_id: int, session: Session = Depends(get_se
         "entry": entry,
         "skill_text": "、".join(s.name for s in entry.skills),
         "all_skills": session.exec(select(Skill).order_by(Skill.name)).all(),
+        "all_orgs": sorted(group_orgs(session.exec(select(Entry)).all())),
     })
 
 

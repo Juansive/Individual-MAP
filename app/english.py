@@ -46,11 +46,6 @@ def kind_title(key: str) -> str:
     return KIND_EN.get(key, "OTHERS").capitalize()
 
 
-def org_names(entries) -> dict[str, str]:
-    """机构 → 英文名。同一个机构只要有一条经历填了英文，其他经历也用它。只传公开的经历进来。"""
-    return {e.org: e.org_en.strip() for e in entries if e.org and e.org_en.strip()}
-
-
 def kind_level_name(level: int, path: str = "") -> str:
     """大类等级的英文名，规则和 levels.kind_growth 一致：有进化路线时 Lv3 起按路线取名。"""
     return PATH_EN[path][1][level - 3] if path in PATH_EN and level >= 3 else KIND_LEVEL_EN[level]

@@ -11,7 +11,7 @@ const VISITOR = window.IMAP_VISITOR ?? null;
 // 个人网站给英文读者看：访客模式的界面文字用英文，本地星图还是中文
 const tr = (zh, en) => (VISITOR ? en : zh);
 const some = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;   // 英文单复数：1 file / 2 files
-const LABEL_MAX = tr(14, 28);     // 星星旁边的名字最多几个字，英文字母窄，放宽一倍
+const LABEL_MAX = 28;             // 星星旁边的名字最多多宽：汉字算 2，英文字母算 1（14 个汉字或 28 个字母）
 const countEntries = (n) => tr(`${n} 条经历`, some(n, "experience"));
 const countLinked = (n) => tr(`关联 ${n} 个条目`, `linked to ${some(n, "experience")}`);
 
@@ -175,10 +175,24 @@ function orbMaterial(color) {
   });
 }
 
+// 按宽度截短名字，太长的加省略号（悬停信息卡里总是全名）
+function shortName(text) {
+  const wide = (ch) => (ch.codePointAt(0) > 0x2e7f ? 2 : 1);
+  const chars = [...text];
+  if (chars.reduce((sum, ch) => sum + wide(ch), 0) <= LABEL_MAX) return text;
+  let used = 1, out = "";  // 省略号占 1
+  for (const ch of chars) {
+    used += wide(ch);
+    if (used > LABEL_MAX) break;
+    out += ch;
+  }
+  return out.trimEnd() + "…";
+}
+
 function makeLabel(node) {
   const div = document.createElement("div");
   div.className = `node-label ${node.type}${node.featured ? " featured" : ""}`;
-  div.textContent = node.label.length > LABEL_MAX ? node.label.slice(0, LABEL_MAX - 1) + "…" : node.label;
+  div.textContent = shortName(node.label);
   div.style.setProperty("--c", node.color);
   const label = new CSS2DObject(div);
   label.center.set(0.5, 1);  // 文字底边对准小球顶部
@@ -920,6 +934,8 @@ function makeNodeObject(node) {
     label = makeLabel(node);
     label.position.y = node.featured ? r * 2.3 + 1.5 : r + 1.5;
     group.add(label);
+    // 避让用（见 layoutLabels）：above / below 是球上方、下方的高度，show 是当前显示程度（0~1）
+    Object.assign(label.userData, { above: label.position.y, below: -(r + 1.5), side: 1, wantSide: 1, want: true, show: 1 });
   }
 
   // ---- 成长特效（等级规则见 app/levels.py）
@@ -1116,6 +1132,99 @@ function tooltip(node) {
     ${node.type === "kind" ? growthBlock(node) : ""}
     <ul class="tip-list">${entries.slice(0, 5).map((e) => `<li>${esc(e.label)}</li>`).join("")}${entries.length > 5 ? "<li>…</li>" : ""}</ul>
   </div>`;
+}
+
+// ---------------------------------------------------------------- 名字避让
+
+// 名字挤在一起时按重要程度排队：先排的占位置；后排的先试球上方，再试下方，都放不下就先淡出。
+const LABEL_EVERY = 250;  // 隔多少毫秒重新排一次
+let labelsAt = 0;
+
+function labelRank(node) {
+  if (node === state.hoverNode || node === state.selected) return 0;
+  if (node.type === "me") return 1;
+  if (node.type === "kind") return 2;
+  if (node.featured) return 3;
+  return node.star ? 4 : 5;
+}
+
+function layoutLabels() {
+  const camera = Graph.camera();
+  const w = el.clientWidth, h = el.clientHeight;
+  const pos = new THREE.Vector3();
+  const items = [];
+  for (const n of graphData.nodes) {
+    const label = n.__parts?.label;
+    if (!label || !isVisible(n)) continue;
+    const u = label.userData;
+    if (n.__parts.targetFade < 0.5) {  // 悬停别的球时已经淡掉了，不用占位置
+      u.want = true;
+      continue;
+    }
+    // 名字的大小不会变，量一次就够；还没画出来时量不到，下次再说
+    if (!u.w) {
+      u.w = label.element.offsetWidth;
+      u.h = label.element.offsetHeight;
+      if (!u.w) continue;
+    }
+    const depth = camera.position.distanceTo(n.__parts.group.position);
+    // 正显示着的算近一点，免得两个差不多远的名字来回换
+    items.push({ n, u, rank: labelRank(n), depth: u.want ? depth * 0.85 : depth });
+  }
+  items.sort((a, b) => a.rank - b.rank || a.depth - b.depth);
+
+  // “我”、大类和核心技能的球又大又亮，名字挪到下方时不能压在它们上面
+  const scale = h / 2 / Math.tan(camera.fov * Math.PI / 360);
+  const balls = [];
+  for (const { n } of items) {
+    if (n.type !== "me" && n.type !== "kind" && !n.star) continue;
+    const at = n.__parts.group.position;
+    pos.copy(at).project(camera);
+    if (pos.z > 1) continue;
+    const size = (n.type === "me" ? 4.5 : n.size * 0.5) * scale / camera.position.distanceTo(at);
+    const x = (pos.x + 1) / 2 * w, y = (1 - pos.y) / 2 * h;
+    balls.push({ n, l: x - size, r: x + size, t: y - size, b: y + size });
+  }
+
+  const taken = [];
+  for (const { n, u } of items) {
+    const boxAt = (side) => {
+      pos.copy(n.__parts.group.position);
+      pos.y += side > 0 ? u.above : u.below;
+      pos.project(camera);
+      if (pos.z > 1) return null;  // 在镜头后面
+      const x = (pos.x + 1) / 2 * w, y = (1 - pos.y) / 2 * h;
+      const top = side > 0 ? y - u.h : y;
+      const pad = u.want ? 0 : 4;  // 藏起来的名字要多空出一点才放回来，不会在边缘反复闪
+      return { l: x - u.w / 2 - pad, r: x + u.w / 2 + pad, t: top - pad, b: top + u.h + pad };
+    };
+    const hits = (b, o) => b.l < o.r && o.l < b.r && b.t < o.b && o.t < b.b;
+    const free = (b) => b && !taken.some((o) => hits(b, o));
+    const up = boxAt(1);
+    // 已经挪到下方的，上方要多空出 4 像素才搬回去
+    const roomy = up && (u.wantSide < 0 ? { l: up.l - 4, r: up.r + 4, t: up.t - 4, b: up.b + 4 } : up);
+    const down = free(roomy) ? null : boxAt(-1);
+    // 大类的名字很重要，宁可压在别的球上也要显示
+    const clear = down && free(down) && (n.type === "kind" || !balls.some((o) => o.n !== n && hits(down, o)));
+    const box = down ? (clear ? down : null) : roomy && up;
+    u.want = !!box || !up;
+    if (!box) continue;
+    u.wantSide = down ? -1 : 1;
+    taken.push(box);
+  }
+}
+
+// 逐帧淡入淡出；要换到另一侧时先淡出，看不见了再搬，不会跳一下
+function stepLabel(label, ease) {
+  const u = label.userData;
+  if (u.side !== u.wantSide && u.show < 0.05) {
+    u.side = u.wantSide;
+    label.position.y = u.side > 0 ? u.above : u.below;
+    label.center.y = u.side > 0 ? 1 : 0;  // 上方时文字底边对准球，下方时顶边对准球
+  }
+  const target = u.want && u.side === u.wantSide ? 1 : 0;
+  u.show += (target - u.show) * ease;
+  return u.show;
 }
 
 // ---------------------------------------------------------------- 高亮
@@ -3097,7 +3206,7 @@ function animate(now) {
       p.crystal.material.opacity = 0.42 * fade;
     }
     if (p.label) {
-      const o = fade < 0.5 ? fade * 0.6 : fade;
+      const o = (fade < 0.5 ? fade * 0.6 : fade) * stepLabel(p.label, ease);
       if (Math.abs(o - p.labelOpacity) > 0.01) {
         p.label.element.style.opacity = o;
         p.labelOpacity = o;
@@ -3106,6 +3215,10 @@ function animate(now) {
     }
   }
 
+  if (now - labelsAt > LABEL_EVERY) {
+    labelsAt = now;
+    layoutLabels();
+  }
   stepMotion(dt);
   stepDrift(dt);
   updateStars(dt, now / 1000);
@@ -3243,6 +3356,7 @@ fetch(VISITOR ? VISITOR.data : "/api/graph").then((r) => {
   document.querySelectorAll(".legend-item[data-skillcat]").forEach((item) => {
     item.hidden = !catsPresent.has(item.dataset.skillcat);
   });
+  document.getElementById("legend-core").hidden = !data.nodes.some((n) => n.star);
   document.getElementById("legend-relation").hidden = !data.links.some((l) => l.type === "relation");
   document.getElementById("empty").hidden = data.nodes.some((n) => n.type === "entry");
 

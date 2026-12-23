@@ -289,6 +289,16 @@ a.chip:hover { border-color: var(--accent); text-decoration: none; }
 .skill-row-form input { width: 150px; }
 .skill-row-form select { width: 100px; }
 .cat-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); margin-right: 4px; }
+.skill-table .hint { margin: 4px 0 0; }
+/* 机构名比技能名长得多，输入框放宽 */
+.org-table .skill-row-form input { width: 230px; }
+.org-table .skill-row-form select { width: 170px; }
+.org-entries summary { cursor: pointer; color: var(--accent); }
+.org-entries a { display: block; margin-top: 4px; font-size: 13px; }
+/* 技能页、机构页之间的切换 */
+.sub-tabs { display: flex; gap: 6px; margin: 8px 0; }
+.sub-tabs a { padding: 3px 12px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+.sub-tabs a.active { background: var(--accent-soft); border-color: transparent; color: var(--accent); font-weight: 600; }
 @media (max-width: 720px) { .link-form { grid-template-columns: 1fr; } }
 
 /* 文件卡片 */

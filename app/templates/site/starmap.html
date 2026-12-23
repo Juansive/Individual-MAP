@@ -45,6 +45,7 @@
         <span class="legend-item static" data-skillcat="{{ key }}" style="--c: {{ color }}" hidden><i class="diamond"></i>{{ 'Skills' if not key else 'Skills · ' ~ label }}</span>
       {% endfor %}
       <span class="legend-item static" style="--c: {{ org_color }}"><i class="hex"></i>Organizations</span>
+      <span class="legend-item static" id="legend-core" hidden><i class="wire"></i>Core skill (used in {{ star_min }}+ experiences)</span>
       <span class="legend-item static" id="legend-relation" style="--c: #ffcf7a" hidden><i class="line"></i>Relations</span>
     </div>
   </div>

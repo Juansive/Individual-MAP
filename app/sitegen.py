@@ -24,12 +24,13 @@ from sqlmodel import Session, select
 
 from app import clean, sharecard, vault
 from app.english import (ENTRY_LEVEL_EN, FEATURED_EN, KIND_EN, KIND_LEVEL_EN, LEVEL_EN, PATH_EN, RELATION_EN, SKILL_EN,
-                         has_chinese, kind_level_name, kind_title, org_names, pick)
+                         has_chinese, kind_level_name, kind_title, pick)
 from app.config import PROFILE_DIR, SITE_DIR, STATIC_DIR, TEMPLATES_DIR
 from app.dates import year_of
-from app.levels import MAX_SATELLITES, entry_growth
+from app.levels import MAX_SATELLITES, STAR_SKILL_MIN, entry_growth
 from app.models import (ENTRY_KINDS, RELATIONS, SKILL_CATEGORIES, VIS_PUBLIC, Entry, EntryLink, KindEvolution,
                         Profile, default_featured_style, kind_of, skill_category, split_lines)
+from app.orgs import org_names
 
 SITE_TEMPLATES = TEMPLATES_DIR / "site"
 SITE_STATIC = STATIC_DIR / "site"
@@ -331,7 +332,7 @@ def render(data: SiteData) -> dict[str, bytes]:
     out["starmap.html"] = env.get_template("starmap.html").render(
         name=pick(profile, "name"), kinds=[(key, kind_title(key), k.color) for key, k in ENTRY_KINDS.items()],
         skill_categories=[(key, SKILL_EN[key].capitalize(), c.color) for key, c in SKILL_CATEGORIES.items()],
-        org_color=ORG_COLOR,
+        org_color=ORG_COLOR, star_min=STAR_SKILL_MIN,
     ).encode("utf-8")
     out["data/graph.json"] = json.dumps(data.graph, ensure_ascii=False).encode("utf-8")
     for rel, src in GRAPH_ASSETS.items():

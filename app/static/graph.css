@@ -130,6 +130,11 @@ input[type=search]:focus { outline: none; border-color: var(--accent); }
 }
 .legend-item i.diamond { border-radius: 1px; transform: rotate(45deg); width: 7px; height: 7px; }
 .legend-item i.hex { border-radius: 2px; }
+.legend-item i.wire {  /* 核心技能外面的线框 */
+  width: 11px; height: 11px; border-radius: 0; box-shadow: none; background: rgba(255, 255, 255, .75);
+  clip-path: polygon(evenodd, 50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%, 50% 0,
+    50% 16%, 14% 34%, 14% 66%, 50% 84%, 86% 66%, 86% 34%, 50% 16%);
+}
 .legend-item i.line { width: 12px; height: 2px; border-radius: 1px; }
 .legend-item.off { opacity: .35; }
 .legend-item.off i { box-shadow: none; }

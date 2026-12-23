@@ -15,7 +15,9 @@
       </select>
     </label>
     <label class="span-2">标题 <input name="title" required value="{{ entry.title }}" placeholder="例如：XX 公司 数据分析实习"></label>
-    <label>机构 <input name="org" value="{{ entry.org }}" placeholder="学校 / 公司 / 主办方 / 颁发单位"></label>
+    <label>机构 <input name="org" value="{{ entry.org }}" list="orgs" autocomplete="off" placeholder="学校 / 公司 / 主办方 / 颁发单位">
+      <datalist id="orgs">{% for name in all_orgs %}<option>{{ name }}</option>{% endfor %}</datalist>
+    </label>
     <label>角色 / 名次 <input name="role" value="{{ entry.role }}" placeholder="例如：项目负责人、一等奖"></label>
     <label>级别 <input name="level" value="{{ entry.level }}" list="levels" placeholder="例如：国家级">
       <datalist id="levels"><option>国际级</option><option>国家级</option><option>省级</option><option>市级</option><option>校级</option><option>院级</option></datalist>

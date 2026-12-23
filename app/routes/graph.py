@@ -16,6 +16,7 @@ from app.levels import (BLACK_HOLE_PITY, EVOLUTION_PATHS, FORK_LEVEL, STAR_SKILL
                         entry_growth, kind_growth, level_tables, path_weights, roll_path, satellites)
 from app.models import (ENTRY_KINDS, FEATURED_STYLES, RELATIONS, SKILL_CATEGORIES, Entry, EntryLink,
                         KindEvolution, default_featured_style, skill_category)
+from app.orgs import canonical_names
 from app.web import templates
 
 router = APIRouter()
@@ -83,6 +84,7 @@ def build_graph(entries: list[Entry], entry_links: list[EntryLink], paths: dict[
             links.append({"source": "me", "target": f"kind:{key}", "type": "tree"})
 
     skills, orgs = {}, {}
+    org_label = canonical_names(entries)  # 同一家机构的不同写法归到一个节点
     for e in entries:
         kind = ENTRY_KINDS.get(e.kind, ENTRY_KINDS["other"])
         issues = check_entry(e)
@@ -128,8 +130,9 @@ def build_graph(entries: list[Entry], entry_links: list[EntryLink], paths: dict[
             skills.setdefault(s.id, {"name": s.name, "category": s.category, "entries": []})["entries"].append(e.id)
             links.append({"source": f"entry:{e.id}", "target": f"skill:{s.id}", "type": "skill"})
         if e.org:
-            orgs.setdefault(e.org, []).append(e.id)
-            links.append({"source": f"entry:{e.id}", "target": f"org:{e.org}", "type": "org"})
+            org = org_label[e.org]
+            orgs.setdefault(org, []).append(e.id)
+            links.append({"source": f"entry:{e.id}", "target": f"org:{org}", "type": "org"})
 
     for sid, s in skills.items():
         cat = skill_category(s["category"])
@@ -166,6 +169,7 @@ def graph_page(request: Request):
         "kinds": ENTRY_KINDS,
         "skill_categories": SKILL_CATEGORIES,
         "org_color": ORG_COLOR,
+        "star_min": STAR_SKILL_MIN,
     })
 
 

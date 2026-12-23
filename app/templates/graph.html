@@ -22,6 +22,7 @@
         <span class="legend-item static" data-skillcat="{{ key }}" style="--c: {{ cat.color }}" hidden><i class="diamond"></i>{{ '技能' if not key else '技能·' ~ cat.label }}</span>
       {% endfor %}
       <span class="legend-item static" style="--c: {{ org_color }}"><i class="hex"></i>机构</span>
+      <span class="legend-item static" id="legend-core" hidden><i class="wire"></i>核心技能（{{ star_min }} 条以上经历用到）</span>
       <span class="legend-item static" id="legend-relation" style="--c: #ffcf7a" hidden><i class="line"></i>关联</span>
     </div>
   </div>
